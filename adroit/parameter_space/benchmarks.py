@@ -52,6 +52,9 @@ class TypedBenchmark(StrictModel):
     ties: list[tuple[str, str, str]] = Field(default_factory=list)      # (derived slot, source slot, factor formula)
     held: dict[str, float] = Field(default_factory=dict)
     unsupported: str = ""
+    # bound by its structure too, whatever its name, where a general map would read it as another model (R9-04: a
+    # renamed inelastic dark photon had been computed as the elastic one; SM-01 keeps it bound, now computed)
+    structural: bool = False
     # computed (its constraints, its relic density), but no recoil spectrum: what a signal fit would need (OB-11)
     no_recoil: str = ""
     # the fitted slot's declared range (``ModelSpec.physical_fit``), where the default 0 ≤ g_χ ≤ √(4π) would let a
@@ -169,12 +172,10 @@ TYPED: dict[str, TypedBenchmark] = {
         couplings=[_c("eps", 1e-3, "ε = 10⁻³ (arXiv:1810.01879 Fig. 3)"),
                    _c("g_D", ALPHA_D_TENTH, "α_D = 0.1 (arXiv:1508.03050)"),
                    _c("Delta", 0.1, "the fractional splitting Δ = (m₂ − m₁)/m₁ = 0.1")],
-        fitted="g_D", bind=True, slots={"g_chi": "g_D", "g_q": "eps", "g_l": "Delta"},
-        assumptions=["m_A′ = 3m₁ at the benchmark"],
-        unsupported=("its scattering is inelastic (χ₁N → χ₂N, δ = Δ m₁ = 0.5 GeV at the benchmark), and Explain a "
-                     "signal's physical fit predicts elastic recoils only: the engine has no inelastic interaction "
-                     "(its direct detection is compared through Signal best fits' inelastic hypotheses). It needs the "
-                     "splitting δ in the engine's interaction and in the physical fit's prediction")),
+        fitted="g_D", bind=True, structural=True, slots={"g_chi": "g_D", "g_q": "eps", "g_l": "Delta"},
+        assumptions=["m_A′ = 3m₁ at the benchmark", "its scattering is inelastic, χ₁N → χ₂N with δ = Δ m₁ (0.5 GeV "
+                     "at the benchmark, beyond every detector's reach; a smaller Δ reaches them), in Explain a signal's "
+                     "physical fit (SM-01)"]),
     "z_portal_vector": TypedBenchmark(
         couplings=[_c("g_V", 0.01, "Escudero et al. (arXiv:1609.09079): the Z portal's vector coupling")],
         fitted="g_V", bind=True, slots={"g_chi": "g_V"},

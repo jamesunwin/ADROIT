@@ -112,9 +112,9 @@ def operator_dimension(spec: ModelSpec, term: ModelTerm) -> float:
 def coupling_dimension(spec: ModelSpec, term: ModelTerm) -> float | None:
     """The mass dimension of a term's coupling expression, or None if it cannot be read."""
     declared = {c.name: c.mass_dimension for c in spec.couplings}
-    from adroit.core.arithmetic import ArithmeticRefused, check_formula
+    from adroit.core.arithmetic import ArithmeticRefused, formula_expr
     try:
-        expr = sympy.sympify(check_formula(term.coupling))      # never text SymPy would run as Python
+        expr = formula_expr(term.coupling)      # never text SymPy would run as Python
     except (sympy.SympifyError, TypeError, SyntaxError, ArithmeticRefused):
         return None
     t = sympy.Symbol("_t", positive=True)

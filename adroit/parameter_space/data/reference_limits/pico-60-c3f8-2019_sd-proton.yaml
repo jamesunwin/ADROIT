@@ -1,10 +1,10 @@
 module: PICO-60 C3F8 (2019)
 kind: SD-proton
 confidence_level: 0.95
-computed: '2026-11-13'
+computed: '2026-12-03'
 generated_by: scripts/tabulate_reference_limits.py
-code_commit: 9e6b81c
-fingerprint: 5617a520249b50ab21ee7c2db1cd492e0a6821949f449656cb7fc7c0cfaae8d5
+code_commit: f0caff0f
+fingerprint: d37963d790d1590092f7252ff9234c66fe95f284c7513d949a6a25f688b009ae
 method: the module's reference_limits (its own procedure and conventions) at CL 0.95
   at every mass; a cubic spline in (log m, log sigma) between them; one run for the
   grid and one for its midpoints

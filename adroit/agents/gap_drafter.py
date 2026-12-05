@@ -64,20 +64,112 @@ def slug(name: str) -> str:
 
 
 def write(draft: Draft, gap: str, model: str, root: Path = QUARANTINE) -> Path:
-    """The draft's quarantine folder: the module, its tests, and DRAFT.md (module docstring)."""
+    """The draft's quarantine folder: the module, its tests, and DRAFT.md (module docstring), published as one
+    generation. The three are written into a new folder that this call makes inside ``root``, then that folder takes
+    the draft's name by a rename; a draft of the same name before it is kept beside it, renamed
+    ``<name>.replaced-<UTC time>``, never mixed with it nor deleted (AW-03: two writers, or one interrupted, had left
+    one draft's code beside another's tests and provenance). The draft's name inside ``root`` is never written
+    through: a link there is refused (AW-01: a linked folder had sent the draft outside the quarantine). ``root``
+    itself is the caller's choice, a link or not. Two writers in one ``root`` at once: the second is refused.
+
+    Every file is made through handles, never by a path that could be swapped (AWR-01: the staging folder replaced by
+    a link had sent the three files outside the root): the staging folder is made and opened inside the root's handle,
+    without following a link, and the files are made inside the staging folder's own handle, so they land in it
+    whatever its name points to by then. Before and after its publication, the name it takes must be that same folder;
+    otherwise the draft is refused, never returned."""
+    import os
+    import secrets
+    import stat
+    import uuid
+    from adroit.core.checkpoint import run_lock
     name = slug(draft.name)
-    folder = root / name
-    folder.mkdir(parents=True, exist_ok=True)
-    from adroit.core.durable import write_atomic
-    write_atomic(folder / f"{name}.py", draft.module_code)                    # each whole (M3)
-    write_atomic(folder / f"test_{name}.py", draft.test_code)
+    root = Path(root)
+    root.mkdir(parents=True, exist_ok=True)
+    root = root.resolve()
+    final = root / name
+    generation = uuid.uuid4().hex
     notes = [f"# {name} — provisional: not reviewed", "", f"Drafted by {model} on {dt.date.today().isoformat()} "
              "(ADROIT G11, gap drafting). Quarantined: nothing in `adroit` imports it, and no verdict depends on it.",
+             "", f"Generation {generation}: this module, its tests and these notes were written together.",
              "", f"**The gap.** {gap}", "", f"**Purpose.** {draft.purpose}", "", "**References.**",
              *[f"- {r}" for r in draft.references], "", "**For the reviewer.**",
              *[f"- {q}" for q in draft.open_questions]]
-    write_atomic(folder / "DRAFT.md", "\n".join(notes) + "\n")
-    return folder
+    files = {f"{name}.py": draft.module_code, f"test_{name}.py": draft.test_code, "DRAFT.md": "\n".join(notes) + "\n"}
+    nofollow = os.O_NOFOLLOW | os.O_DIRECTORY | os.O_RDONLY
+
+    def entry(label: str, at: int):
+        try:
+            return os.stat(label, dir_fd=at, follow_symlinks=False)
+        except FileNotFoundError:
+            return None
+
+    with run_lock(root):
+        here = os.open(root, os.O_RDONLY | os.O_DIRECTORY)                   # the root as chosen, held
+        try:
+            found = entry(name, here)
+            if found is not None and not stat.S_ISDIR(found.st_mode):
+                raise ValueError(f"{final} is a link or not a folder: a draft is never written through it (it would "
+                                 "leave the quarantine); remove it, then draft again")
+            staging = f".{name}.{secrets.token_hex(8)}.writing"
+            os.mkdir(staging, 0o700, dir_fd=here)
+            try:
+                folder = os.open(staging, nofollow, dir_fd=here)             # the folder just made, never a link
+            except OSError:
+                raise ValueError(f"the staging folder {root / staging} was replaced as it was made: the draft is not "
+                                 "written") from None
+            mine = os.fstat(folder)
+            published = False
+
+            def ours(label: str) -> bool:
+                """Whether ``label`` in the root is this draft's own folder, the entry itself (never followed)."""
+                now = entry(label, here)
+                return now is not None and (now.st_dev, now.st_ino) == (mine.st_dev, mine.st_ino)
+            try:
+                for label, text in files.items():                          # inside the folder's own handle
+                    handle = os.open(label, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600,
+                                     dir_fd=folder)
+                    with os.fdopen(handle, "w") as stream:
+                        stream.write(text)
+
+                if not ours(staging):
+                    raise ValueError(f"the staging folder {root / staging} was replaced while the draft was written: "
+                                     "it is not published")
+                aside = None
+                if entry(name, here) is not None:
+                    stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+                    aside = f"{name}.replaced-{stamp}"
+                    os.rename(name, aside, src_dir_fd=here, dst_dir_fd=here)
+                try:
+                    os.rename(staging, name, src_dir_fd=here, dst_dir_fd=here)
+                except OSError:
+                    if aside is not None:
+                        os.rename(aside, name, src_dir_fd=here, dst_dir_fd=here)   # the previous generation back
+                    raise
+                if not ours(name):                                          # a swap between the check and the rename
+                    stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+                    os.rename(name, f"{name}.not-written-here-{stamp}", src_dir_fd=here, dst_dir_fd=here)  # the entry
+                    if aside is not None:                                   # itself, never followed; the previous back
+                        os.rename(aside, name, src_dir_fd=here, dst_dir_fd=here)
+                    raise ValueError(f"{final} was replaced as the draft was published: what took its place is set "
+                                     f"aside as {name}.not-written-here-{stamp}, never returned"
+                                     + ("; the previous generation is back" if aside else ""))
+                published = True
+            finally:
+                if not published:
+                    for label in files:
+                        try:
+                            os.unlink(label, dir_fd=folder)
+                        except OSError:
+                            pass
+                    if ours(staging):                                       # our own folder only
+                        try:
+                            os.rmdir(staging, dir_fd=here)
+                        except OSError:
+                            pass
+                os.close(folder)
+        finally:
+            os.close(here)
+    return final
 
 
 def review(folder: Path, timeout: int = 600) -> tuple[bool, str]:

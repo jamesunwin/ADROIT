@@ -75,10 +75,10 @@ def _model_items(spec) -> list[Item]:
     return out
 
 
-def _scan_items(spec, x: str, y: str, ratio: float, reviewed: str) -> tuple[list[Item], int, str]:
+def _scan_items(spec, x: str, y: str, ratio: float, reviewed: str, tie: str = "") -> tuple[list[Item], int, str]:
     from adroit.ui.forms import review_scan
     try:
-        _, setup, token = review_scan(spec if isinstance(spec, str) else _yaml(spec), x, y, ratio)
+        _, setup, token = review_scan(spec if isinstance(spec, str) else _yaml(spec), x, y, ratio, tie=tie)
     except (ValueError, KeyError, TypeError) as error:
         return [Item(section='missing', severity='blocking', message=f'scan setup: {error}',
                      fix='choose two active coordinates with valid ranges')], 0, ''
@@ -208,11 +208,11 @@ def estimate(kind: str, engine: str, points: int, root: Path) -> tuple[float | N
 
 def check_track1(spec, x: str = '', y: str = '', ratio: float = 0.0, reviewed: str = '', private_limits=(),
                  profile: str = '', unverified: bool = False, root: Path | None = None,
-                 tools_dir: Path | None = None) -> SetupCheck:
-    """The setup check of a Track 1 run of a typed model."""
+                 tools_dir: Path | None = None, tie: str = "") -> SetupCheck:
+    """The setup check of a Track 1 run of a typed model (``tie``: the generic route's m_med, as chosen: OT-01)."""
     from adroit.parameter_space.route_report import report
     items = _model_items(spec)
-    scan, points, token = _scan_items(spec, x, y, ratio, reviewed)
+    scan, points, token = _scan_items(spec, x, y, ratio, reviewed, tie)
     items += scan + _selection_items(list(private_limits), profile) + _record_items(unverified)
     route = report(spec)
     items += machine_items(needs(route, 'track1'), tools_dir)

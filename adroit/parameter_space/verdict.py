@@ -10,6 +10,7 @@ separately from certified numerical roots.
 from __future__ import annotations
 
 import math
+import re
 from collections import Counter
 from typing import NamedTuple
 
@@ -232,6 +233,99 @@ INFORMATIONAL_FLAGS = ("halo: ", "the equation of state's band: ", "theory: the 
 def reliability_warnings(crossing) -> list[str]:
     """The crossing's flags that warn its verdict may be unreliable (``INFORMATIONAL_FLAGS`` aside)."""
     return [f for f in crossing.flags if not f.startswith(INFORMATIONAL_FLAGS)]
+
+
+# OT-16 (the owner, 2026-11-25): a warning marks a point on the plane only where it could change the point's verdict:
+# where it bears on the constraint that alone decides it, on a constraint that could then exclude it, or on its relic
+# root where the verdict is not robust to a shift of the root. Every other approximation stays in the report.
+MARGIN = 2.0                 # an exclusion within this factor of its limit is not robust to an approximation's shift
+TOP_CURRENTS = "direct detection (tree): the top's vector and axial currents are dropped"
+RELIC_ROOT = ("long-range effects (G7)", "new states lighter than T_f", "three-body tail not computed")
+_RECORD = re.compile(r"^record (\S+):")
+_ALPHA = re.compile(r"α_eff ([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)")
+
+
+def _bears_on(flag: str) -> tuple[str, ...]:
+    """The constraints a flag's approximation bears on: a record's own constraints, else the name before its colon."""
+    if (m := _RECORD.match(flag)):
+        from adroit.constraints.record_constraints import COMPARISONS
+        return tuple(COMPARISONS.get(m.group(1)) or ())
+    head = flag.split(":", 1)[0]
+    return (re.sub(r"\s*\((?:tree|loop)\)$", "", head).strip(),)
+
+
+def _margins(evaluation) -> dict[str, float]:
+    """Each comparison's distance from its limit as a ratio (> 1 excludes): its prediction over its limit; direct
+    detection's cross section over its limit where no ratio is kept; a Δχ² over its 95% threshold (3.84)."""
+    if evaluation is None:
+        return {}
+    out = {k: v for k, v in (getattr(evaluation, "ratios", None) or {}).items() if v is not None and math.isfinite(v)}
+    for k, v in (getattr(evaluation, "chi2", None) or {}).items():
+        if k not in out and v is not None and math.isfinite(v):
+            out[k] = v / 3.84
+    sigma, limit = getattr(evaluation, "dd_sigma_cm2", None), getattr(evaluation, "dd_limit_cm2", None)
+    if "direct detection" not in out and getattr(evaluation, "dd_ratio", None) is not None:
+        out["direct detection"] = evaluation.dd_ratio
+    elif "direct detection" not in out and sigma is not None and limit:
+        out["direct detection"] = sigma / limit
+    return out
+
+
+def verdict_warnings(crossing) -> list[tuple[str, str]]:
+    """(warning, why it could change the verdict) for each of the crossing's reliability warnings that could (OT-16):
+    - one bearing on a constraint: where the point is excluded at its reference halo, only if that constraint alone
+      decides it, within ``MARGIN`` of its limit (a recast's borrowed acceptance on a point it alone excludes); where it
+      is not, only if the constraint could then exclude it (an exclusion under another propagation model; a
+      direct-detection rate of zero without the top's dropped currents; a ratio within ``MARGIN`` of 1);
+    - the top's dropped vector and axial currents: they have no nucleon matrix element at tree level, so only where the
+      point's tree-level rate is zero;
+    - one bearing on the relic root (the Sommerfeld effect, g*, a three-body threshold): only where the point is not
+      excluded, or excluded within ``MARGIN`` of its limit by every decider; the Sommerfeld effect only where the
+      force is long-range, m_med ≤ α_eff m_χ;
+    - any other: as before, it could."""
+    from adroit.parameter_space.assessment import from_crossing
+    reference = from_crossing(crossing)
+    excluded = reference.experimental.state == "excluded"
+    deciders = set(reference.experimental.excluded_by) if excluded else set()
+    evaluation = getattr(crossing, "evaluation", None)
+    ratios = _margins(evaluation)
+    known = [ratios[d] for d in deciders if ratios.get(d) is not None]
+    robust = excluded and bool(known) and max(known) >= MARGIN
+    out = []
+    for flag in reliability_warnings(crossing):
+        p = crossing.point
+        if flag.startswith(RELIC_ROOT):
+            if flag.startswith("long-range effects (G7)"):
+                alphas = [abs(float(a)) for a in _ALPHA.findall(flag)]
+                if alphas and p.m_med and p.m_med > max(alphas) * p.m_chi:
+                    continue                                   # not long-range: no enhancement to speak of
+            if not robust:
+                out.append((flag, "it shifts the relic root, and the verdict there is " + (
+                    f"an exclusion within a factor {MARGIN:g} of its limit" if excluded else "not an exclusion")))
+            continue
+        if flag.startswith(TOP_CURRENTS):
+            sigma = getattr(evaluation, "dd_sigma_cm2", None)
+            if not excluded and sigma == 0:
+                out.append((flag, "the tree-level direct-detection rate is zero; the top's loop-induced one is not "
+                                  "computed and could exclude it"))
+            continue
+        targets = set(_bears_on(flag))
+        compared = set(getattr(evaluation, "excluded", None) or {}) | set(ratios) | deciders
+        if not targets & compared:                             # bears on nothing it names: as before, it could
+            out.append((flag, "it is not tied to one of the point's comparisons, so it is not ruled out"))
+            continue
+        if excluded:
+            alone = bool(deciders) and deciders <= targets
+            margin = [ratios[d] for d in deciders if ratios.get(d) is not None]
+            if alone and (not margin or max(margin) < MARGIN):
+                out.append((flag, f"{', '.join(sorted(deciders))} alone excludes it" + (
+                    f", by a factor {max(margin):.3g}" if margin else "")))
+            continue
+        near = [ratios[t] for t in targets if ratios.get(t) is not None]
+        if "excluded under" in flag or not near or max(near) >= 1 / MARGIN:
+            out.append((flag, "the constraint it bears on could then exclude it" + (
+                f" (ratio {max(near):.3g})" if near else "")))
+    return out
 
 
 def metastable_flag(r: PointResult) -> list[str]:
@@ -556,7 +650,7 @@ def _robust(result: ScanResult, nominal: Verdict, max_crossings: int,
         return nominal.model_copy(update={"summary": f"{nominal.summary}; {nominal.level} on the evaluated grid across "
                                                      f"the disagreement ({span}), at the scan's resolution: {why}; "
                                                      f"{note}"})
-    reason = f"{nominal.level} at the nominal target; not established across the O(1) disagreement ({span}): {why}"
+    reason = f"{nominal.level} at the nominal target; {ROBUSTNESS_OPEN} ({span}): {why}"
     return nominal.model_copy(update={"level": "pending", "summary": f"pending: {reason}; {note}",
                                       "unresolved": nominal.unresolved + [reason],
                                       "rests_on": list(range(len(nominal.crossings))), "rests_on_table_roots": []})
@@ -700,7 +794,10 @@ def _verdict_pair(result: ScanResult, max_crossings: int, likelihood: Likelihood
     roots, omitted = _thermal_roots(*args, checkpoint=checkpoint) if checkpoint else _thermal_roots(*args)
     extra = []
     if coverage is not None:
-        if coverage.request != result.request or coverage.target != OMEGA * result.request.relic_fraction:
+        # the worker count is how the scan was computed, not what: a run resumed with another count keeps its cached
+        # scan and coverage (R8-01); every physical input (axes, model, halo, records, policy) must still agree
+        same = coverage.request.model_copy(update={"workers": result.request.workers}) == result.request
+        if not same or coverage.target != OMEGA * result.request.relic_fraction:
             raise ValueError("Coverage diagnostic differs from this scan's physical inputs")
         roots = roots + [r for r in coverage.root_attempts if not r.converged or not any(old.point == r.point for old in roots)]
         extra = list(coverage.unresolved)
@@ -806,20 +903,38 @@ HEADLINE_TEXT = {
     "excluded": "all resolved thermal samples at this scan resolution are excluded; unsampled features are not ruled out"}
 
 
-def all_found_excluded(crossings: list, level: str) -> bool:
+# the reason ``_robust`` gives a level pending on D35's O(1) disagreement: not a coverage gap (R8-02)
+ROBUSTNESS_OPEN = "not established across the O(1) disagreement"
+
+
+def all_found_excluded(crossings: list, level: str, unresolved=()) -> bool:
     """Whether a headline at ``level`` is undecided only by its coverage, every thermal solution it found being
     excluded (the owner, 2026-11-23): its words, the report's label and the history badge then lead with that, the
-    level staying "pending" (an incomplete coverage does not exclude the region). Read from the stored statuses."""
-    return level == "pending" and bool(crossings) and all(getattr(c, "status", "") == "excluded" for c in crossings)
+    level staying "pending" (an incomplete coverage does not exclude the region). Read from the stored statuses. Not
+    where it is pending on robustness (``ROBUSTNESS_OPEN`` among ``unresolved``; R8-02: such a result had been
+    labelled "coverage incomplete"): ``robustness_open`` says that case."""
+    return (level == "pending" and bool(crossings) and all(getattr(c, "status", "") == "excluded" for c in crossings)
+            and not robustness_open(unresolved))
+
+
+def robustness_open(unresolved) -> bool:
+    """Whether a stored result is pending on D35's O(1) disagreement (``_robust``'s reason among ``unresolved``)."""
+    return any(ROBUSTNESS_OPEN in str(u) for u in unresolved or ())
 
 
 def _found_words(crossings: list[Crossing], level: str) -> str:
     """The headline's words where every thermal solution found is excluded (``all_found_excluded``), or for an
-    excluded level: how many, and each by what where one constraint excludes them all."""
+    excluded level: how many, and each by what where one constraint excludes them all. The relic contour's roots and
+    the theory band's unrooted grid points are counted and named apart (R8-03: four band points on a rootless plane
+    had read "all 4 nominal thermal-relic crossings")."""
     common = set.intersection(*(set(c.excluded_by) for c in crossings)) if crossings else set()
     by = f", each by {' and '.join(sorted(common))}" if common else ""
-    what = (f"all {len(crossings)} nominal thermal-relic crossing{'s' if len(crossings) != 1 else ''} identified in "
-            f"this scan {'are' if len(crossings) != 1 else 'is'} excluded{by}")
+    roots = sum(c.kind != "theory_band" for c in crossings)
+    band = len(crossings) - roots
+    parts = ([f"{roots} nominal thermal-relic crossing{'s' if roots != 1 else ''}"] if roots else []) + (
+        [f"{band} theory-band point{'s' if band != 1 else ''} (unrooted grid samples)"] if band else [])
+    what = (f"all {' and '.join(parts)} identified in this scan {'are' if len(crossings) != 1 else 'is'} "
+            f"excluded{by}")
     if level == "excluded":
         return f"{what}; unsampled features are not ruled out"
     return f"{what}; no surviving thermal solution was found, but the relic-density coverage is incomplete"

@@ -215,3 +215,14 @@ async def test_the_approval_option_reads_the_setting_again_too(user: User, tmp_p
     user.find("Save reviewed revision").click()
     await user.should_see("discovery did not start")
     assert not [c for c in calls if c["command"][:2] == ["constraints", "discover"]]
+
+
+def test_a_session_record_from_before_the_approval_field_keeps_its_historical_digest():
+    """PR-12 (1.0.2): the legacy-session test had compared two computations by the same code, so a change of the hash
+    passed it. A session record as stored before the approval field existed is read and must hash to the digest the
+    code of b6d67073~1 computed for it."""
+    from adroit.orchestrator.model_intake import Session, session_identity
+    stored = ('{"session_id":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","budget":1.0,"model":"claude-opus-5-5",'
+              '"parent_catalog_reference":"","cap_history":[],"integrity_sha256":""}')
+    assert session_identity(Session.model_validate_json(stored)) == \
+        "9b5c94e0e463e3811f09e29e617ac148f125c3e892e64dbcfcdf1f61b7f18052"

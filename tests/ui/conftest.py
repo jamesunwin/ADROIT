@@ -2,13 +2,6 @@
 import pytest
 
 @pytest.fixture(autouse=True)
-def private_test_catalog(tmp_path,monkeypatch):
-    from adroit.core.config import get_settings
-    monkeypatch.setattr(get_settings(),'model_library_dir',tmp_path/'model_library')
-    monkeypatch.setattr(get_settings(),'experimental_library_dir',tmp_path/'experimental_library')
-
-
-@pytest.fixture(autouse=True)
 def keep_adroit_packages():
     """NiceGUI's reset after a user test drops every module that registered a page from sys.modules, with its parent
     packages (adroit.ui.app, adroit.ui and adroit), so that the next test registers its pages afresh. A later

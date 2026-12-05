@@ -223,6 +223,14 @@ def single_kind_factor(module: str, kind: str, mass: float, other_over_mine: flo
                                limits.limit_model(m, k).value, m.published_target(k).model_dump_json())
 
 
+# V1-03's margin (1.0.2): the single-kind correction is a ratio of recoil rates before the detector's acceptance; at
+# 250 GeV in xenon it differs from the detector-level ratio by 9.3% (equal couplings) to 14.7% (opposite), so its ratio
+# carries a band of ±RATE_RATIO_ACCURACY, and a point within that of its limit is undecided, never decided either way
+RATE_RATIO_ACCURACY = 0.15
+RATE_RATIO_NOTE = ("the single-kind rate ratio is computed before the detector's acceptance, good to about 15% at the "
+                   "detector level (measured 9–15% at 250 GeV in xenon)")
+
+
 @limit_tables.held(4096, lambda module, *_: limit_tables.inputs(module))      # by the module's inputs (DY-01)
 def _single_kind_factor(module: str, kind: str, mass: float, other_over_mine: float,
                         velocities: tuple | None, model: str, target: str) -> float | None:
@@ -358,8 +366,9 @@ def _sd_with_interference(channel: Channel, other: Channel, mass: float) -> Chan
                 continue
         if factor is None:
             rows.append((r, r, channel.sigma_cm2, module, value))
-        else:
-            rows.append((r * factor, r * factor, channel.sigma_cm2, module, value, factor))
+        else:                                        # with the rate ratio's accuracy as its band (V1-03)
+            rows.append((r * factor * (1.0 - RATE_RATIO_ACCURACY), r * factor * (1.0 + RATE_RATIO_ACCURACY),
+                         channel.sigma_cm2, module, value, factor))
         _check(_clear(rows[-1][0] * down, eta_r) and _clear(rows[-1][1] * up, eta_r), f"{channel.kind} ({module})")
     if not rows and mine:              # every validated module set aside (AL1-13): no limit, with the reasons
         return ChannelOutcome(kind=channel.kind, sigma_cm2=channel.sigma_cm2, unreliable=channel.unreliable,
@@ -367,9 +376,13 @@ def _sd_with_interference(channel: Channel, other: Channel, mass: float) -> Chan
                                                             construction="no module's limit at this mass"))
     if not rows:
         return None
-    return _decisive_row(channel.kind, rows, omitted, "per module, with proton–neutron interference (Tovey et al.'s "
-                         "band, or the module's own rate ratio where it is validated for one kind)",
-                         "proton–neutron interference in the same target (Tovey et al.)", channel.unreliable)
+    out = _decisive_row(channel.kind, rows, omitted, "per module, with proton–neutron interference (Tovey et al.'s "
+                        "band, or the module's own rate ratio where it is validated for one kind)",
+                        "proton–neutron interference in the same target (Tovey et al.)", channel.unreliable)
+    if out.rate_factor is not None and out.ratio_band:   # the rate ratio's accuracy as its band (V1-03), the ratio
+        central = out.ratio_band[0] / (1.0 - RATE_RATIO_ACCURACY)          # its central r·F, as before
+        out = out.model_copy(update={"ratio": central, "uncertainty_note": RATE_RATIO_NOTE})
+    return out
 
 
 def compare(channels: list[Channel], mass: float, si_excluded_modules: tuple[str, ...] = ()) -> Outcome:

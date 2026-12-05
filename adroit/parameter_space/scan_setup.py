@@ -28,8 +28,9 @@ def active_coordinates(cls) -> list[str]:
               for node in ast.walk(ast.parse(expression,mode='eval')) if isinstance(node,ast.Name)}
         return [p for p in SLOTS if p in used]
     from adroit.parameter_space.portals.generic import GenericModel
-    if isinstance(cls,GenericModel):            # m_med moves something only where it is tied (G12, G3/G4-3)
-        return ["m_chi"]+(["m_med"] if cls.tied else [])
+    if isinstance(cls,GenericModel):            # m_med moves something only where it is tied (G12, G3/G4-3);
+        from adroit.parameter_space.portals.generic import _fitted   # g_χ where the model declares its fit (OB-12)
+        return ["m_chi"]+(["m_med"] if cls.tied else [])+(["g_chi"] if _fitted(cls.spec_json) is not None else [])
     if isinstance(cls,Portal) and cls.LABELS:
         return [p for p in SLOTS if p in cls.LABELS]
     raise ValueError("the numerical engine has no declared scan coordinates")
@@ -71,8 +72,14 @@ def default_axes(cls, point: Point, mediator_ratio=None, n=24, coupling_relation
     active=active_coordinates(cls)
     tied={r.derived for r in coupling_relations}
     independent=[p for p in active if (p!='m_med' or mediator_ratio is None) and p not in tied]
+    from adroit.parameter_space.portals.generic import GenericModel
+    coupling_tie=isinstance(cls,GenericModel) and cls.tied and any(c.name==cls.tied for c in cls.model_spec().couplings)
     if isinstance(cls,CompleteScalarPortal):
         x,y=Axis(parameter='g_chi',low=1e-5,high=1.,n=n),Axis(parameter='m_chi',low=1.,high=2000.,n=n)
+    elif coupling_tie and 'm_med' in independent:      # m_med is a coupling here (OT-01): a decade either side of it
+        value=point.m_med
+        x=Axis(parameter='m_med',low=value/10,high=min(value*10,math.sqrt(4*math.pi)),log=True,n=n)
+        y=Axis(parameter='m_chi',low=1.,high=2000.,n=n)
     else:
         def shape(model):return model.model_dump(mode='json',exclude={'name'})
         match=next((e for e in library.ENTRIES if shape(e.model_class)==shape(cls)

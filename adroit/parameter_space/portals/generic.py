@@ -97,28 +97,61 @@ class GenericModel(Portal):
         return cls(name=spec.name, spec_json=spec.model_dump_json(), **kwargs)
 
     @classmethod
-    def for_spec(cls, spec: ModelSpec, **kwargs) -> "GenericModel":
-        """The engine with m_med tied to the model's single mediator, where it has one with a stated mass (else m_med
-        is not a coordinate of the model: ``scan_setup.active_coordinates``). The audit's G3/G4-3 (G12): a model the
-        library refuses had reached the generic route with an inert m_med axis."""
+    def for_spec(cls, spec: ModelSpec, tie: str = "", **kwargs) -> "GenericModel":
+        """The engine with m_med tied to ``tie`` (one of ``tie_candidates``: refused otherwise), else to the model's
+        default (``default_tie``); m_med is no coordinate of a model with none (``scan_setup.active_coordinates``).
+        The audit's G3/G4-3 (G12): a model the library refuses had reached the generic route with an inert m_med
+        axis."""
         from adroit.model_building import generations
-        mediators = [f for f in generations.expand(spec).fields if f.role.value == "mediator"]
-        tied = mediators[0].name if len(mediators) == 1 and mediators[0].mass_gev is not None else ""
-        return cls.of(spec, tied=tied, **kwargs)
+        expanded = generations.expand(spec)
+        if tie:
+            names = {name for name, _ in tie_candidates(expanded)}
+            if tie not in names:
+                raise ValueError(f"{tie} cannot be the second coordinate of this model; it can be one of: "
+                                 + (", ".join(sorted(names)) or "none"))
+            if tie == FITTED and _fitted(spec.model_dump_json()) is not None:      # never one coupling as two (OIR-09)
+                raise ValueError(f"{tie} is the coupling this model's fit varies (its physical_fit), so it cannot also "
+                                 "be tied to m_med: tie m_med to another coordinate")
+        return cls.of(spec, tied=tie or default_tie(expanded), **kwargs)
+
+    @property
+    def labels(self) -> dict[str, str]:
+        """Each coordinate's meaning: m_χ the dark matter's (or the scanned field's) mass; m_med the tied field's mass
+        or the tied coupling (OT-01)."""
+        spec = self.model_spec()
+        scan = self.scan or _dm_field(spec)
+        out = {"m_chi": f"m_{scan} (GeV) (m_chi)"}
+        if self.tied:
+            coupling = any(c.name == self.tied for c in spec.couplings)
+            out["m_med"] = f"{self.tied} (m_med)" if coupling else f"m_{self.tied} (GeV) (m_med)"
+        return out
 
     def model_spec(self) -> ModelSpec:
         """The stated model."""
         return ModelSpec.model_validate_json(self.spec_json)
 
     def point(self) -> Point:
-        """The stated benchmark as a point: m_χ the scanned parameter, m_med the tied one."""
+        """The stated benchmark as a point: m_χ the scanned parameter, m_med the tied one, and g_χ the fitted
+        coupling's stated value where the model declares one (``_json``)."""
         spec = self.model_spec()
-        return Point(m_chi=_read(spec, self.scan or _dm_field(spec)), m_med=_read(spec, self.tied) if self.tied else 1.0)
+        point = Point(m_chi=_read(spec, self.scan or _dm_field(spec)), m_med=_read(spec, self.tied) if self.tied else 1.0)
+        stated = _fitted(self.spec_json)
+        return point.model_copy(update={"g_chi": stated}) if stated is not None else point
+
+    def _json(self, p: Point) -> str:
+        """The model at ``p``: the stated model, its coupling ``FITTED`` set to the point's g_χ where it declares a fit of
+        it (a ``physical_fit`` of g_χ, and a coupling of that name). The generic route had rebuilt every point from the
+        stated couplings, so Explain a signal could fit none of its models (OB-12, 2026-12-01: the inelastic
+        completion's); a model without that declaration is built as before."""
+        stated = _fitted(self.spec_json)
+        if stated is None or p.g_chi == stated:
+            return self.spec_json
+        return _with_fitted(self.spec_json, p.g_chi)
 
     # --- the model at a point ----------------------------------------------------------------------
     def at(self, p: Point):
         """(spectrum's mass basis, rules, tree model) at the point (cached)."""
-        return _built(self.spec_json, self.scan, self.tied, p.m_chi, p.m_med)
+        return _built(self._json(p), self.scan, self.tied, p.m_chi, p.m_med)
 
     def spin(self) -> float:
         return self.at(self.point())[0].spectrum.dark_matter().spin
@@ -133,7 +166,7 @@ class GenericModel(Portal):
             mb, rules, model = self.at(p)
         except ValueError as error:
             return f"the generic route cannot build the model: {error}"
-        if why := _feeble(self.spec_json, self.scan, self.tied, p.m_chi, p.m_med):
+        if why := _feeble(self._json(p), self.scan, self.tied, p.m_chi, p.m_med):
             return why
         if why := _charged_relic(rules) or _light_higgs(mb, rules) or _hadronic_window(mb, rules, model) \
                 or _no_channel(mb, rules, model) or _contact_validity(mb, rules):
@@ -149,9 +182,31 @@ class GenericModel(Portal):
                 return f"{why}; G7 does not compute it here: {'; '.join(found.refused)}" if why else ""
         return ""
 
+    def signal_domain(self, p: Point) -> str:
+        """Why the point's direct-detection prediction is not computed: the model cannot be built, or its couplings are
+        below the vertex resolution; "" otherwise. Every other reason of ``domain`` is about Ωh² (the relic is then
+        undecided), never about the scattering (the owner's decision of 2026-12-01, OB-12: a pseudo-Dirac partner too
+        close to decay, a second stable component whose relic ADROIT does not compute, leaves the relic pending and
+        the signal fit computed)."""
+        try:
+            mb, rules, _ = self.at(p)
+        except ValueError as error:
+            return f"the generic route cannot build the model: {error}"
+        if why := _feeble(self._json(p), self.scan, self.tied, p.m_chi, p.m_med):
+            return why
+        if why := _charged_relic(rules):         # the halo particle is not the stable relic (the auditor's OIR-03)
+            return why
+        try:
+            found = self.scattering(p)
+        except ValueError as error:
+            return f"its direct detection cannot be computed: {error}"
+        if found.route == "inelastic" and found.inelastic_nucleon is None:      # never a zero elastic stand-in (OIR-05)
+            return f"its inelastic scattering is not computed: {found.inelastic_reason or 'not reduced'}"
+        return ""
+
     def _thermal_history(self, p: Point, mb, rules, model) -> str:
         """``_thermal_history`` at the point's freeze-out; "" where x_f is not computed (``domain``'s other reasons)."""
-        x_f = _freeze_out(self.spec_json, self.scan, self.tied, p.m_chi, p.m_med)
+        x_f = _freeze_out(self._json(p), self.scan, self.tied, p.m_chi, p.m_med)
         return _thermal_history(mb, rules, model, x_f) if x_f is not None else ""
 
     def dark_matter_mass(self, p: Point) -> float:
@@ -162,20 +217,20 @@ class GenericModel(Portal):
     def long_range_effects(self, p: Point):
         """G7's analysis of the bath (``generic_lr.LongRange``): the groups whose Sommerfeld effect and bound
         states it computes, and the groups it refuses."""
-        return _long_range(self.spec_json, self.scan, self.tied, p.m_chi, p.m_med)
+        return _long_range(self._json(p), self.scan, self.tied, p.m_chi, p.m_med)
 
     def thermal_pairs(self, p: Point) -> dict:
         """G7's Sommerfeld corrections and bound states, as rates of the bath's pairs (``relic.omega_h2_species``)."""
         if not self.sommerfeld or self.domain(p):
             return {}
         from adroit.parameter_space.portals import generic_lr
-        bath, _, _, _ = _bath(self.spec_json, self.scan, self.tied, p.m_chi, p.m_med)
+        bath, _, _, _ = _bath(self._json(p), self.scan, self.tied, p.m_chi, p.m_med)
         return generic_lr.thermal_rates(self.long_range_effects(p), bath, self.bound_states)
 
     def estimate(self, p: Point):
         """The Sommerfeld bracket of the bath (``long_range_bracket.Bracket``), or None where no long-range force
         acts. It never reaches a verdict."""
-        return _estimate(self.spec_json, self.scan, self.tied, p.m_chi, p.m_med)
+        return _estimate(self._json(p), self.scan, self.tied, p.m_chi, p.m_med)
 
     def flags(self, p: Point) -> list[str]:
         """The estimate on request, and the certificates of freeze-out's assumptions (module docstring)."""
@@ -195,9 +250,9 @@ class GenericModel(Portal):
                 out.append(gc.estimate_flag(b, refused))
         else:
             out.append("perturbative Ωh² by request: the Sommerfeld effect and bound states are left out")
-        x_f = _freeze_out(self.spec_json, self.scan, self.tied, p.m_chi, p.m_med)
+        x_f = _freeze_out(self._json(p), self.scan, self.tied, p.m_chi, p.m_med)
         if x_f is not None:
-            bath, _, _, finals = _bath(self.spec_json, self.scan, self.tied, p.m_chi, p.m_med)
+            bath, _, _, finals = _bath(self._json(p), self.scan, self.tied, p.m_chi, p.m_med)
             m = mb.spectrum.dark_matter().mass_gev
             out += gc.kinetic_flags(rules, finals, x_f, m)
             out += gc.light_state_flags(rules, x_f, m)
@@ -224,7 +279,7 @@ class GenericModel(Portal):
 
     def resonances(self, p: Point) -> list[tuple[float, float]]:
         """Every Z₂-even boson with a width: the s-channel poles."""
-        return _poles(self.at(p)[1])
+        return list(_bath_poles(self._json(p), self.scan, self.tied, p.m_chi, p.m_med))
 
     def annihilation_poles(self, p: Point) -> list[tuple[float, float]]:
         """The poles of the dark matter pair's own s-channel (``_exchanged``), whose velocity scales the CMB's rate
@@ -236,7 +291,7 @@ class GenericModel(Portal):
 
     def coannihilation(self, p: Point) -> tuple[list, dict]:
         """The bath and every pair's σ_ij(s) (module docstring)."""
-        _, species, pairs, _ = _bath(self.spec_json, self.scan, self.tied, p.m_chi, p.m_med)
+        _, species, pairs, _ = _bath(self._json(p), self.scan, self.tied, p.m_chi, p.m_med)
         return species, pairs
 
     def channels(self, s: np.ndarray, p: Point) -> dict[str, np.ndarray]:
@@ -252,7 +307,7 @@ class GenericModel(Portal):
 
     def scattering(self, p: Point):
         """Direct detection at the point (``generic_dd.scattering``: tree level, loop library, inelastic, fallback)."""
-        return _scattering(self.spec_json, self.scan, self.tied, p.m_chi, p.m_med)
+        return _scattering(self._json(p), self.scan, self.tied, p.m_chi, p.m_med)
 
     def nucleon(self, p: Point) -> Nucleon:
         try:
@@ -279,11 +334,29 @@ class GenericModel(Portal):
         return dd_channels.channels_of(n.c1_p, n.c1_n, n.c4_p, n.c4_n, self.dark_matter_mass(p),
                                        unreliable=contact[0] if contact else "", c1_odd=(n.c1_p_odd, n.c1_n_odd))
 
+    def mass_splitting_kev(self, p: Point) -> float:
+        """δ (keV) where the dark matter scatters inelastically only, through an off-diagonal vertex whose couplings
+        are established (``generic_dd.inelastic_couplings``); else 0 (OB-12). The physical fit then predicts χ₁N → χ₂N
+        with this splitting (``physical_fit.splitting_kev``)."""
+        try:
+            found = self.scattering(p)
+        except ValueError:
+            return 0.0
+        return found.splitting_kev if found.route == "inelastic" and found.inelastic_nucleon is not None else 0.0
+
     def interaction(self, p: Point):
         """DirectDM's full nonrelativistic interaction of the tree-level coefficients (for Path 1), else the base
-        one from ``nucleon``."""
+        one from ``nucleon``; where the scattering is inelastic only, the off-diagonal vertex's O₁ and O₄ (OB-12), its
+        splitting carried by ``mass_splitting_kev``."""
         from adroit.parameter_space.portals import generic_dd
         found = self.scattering(p)
+        if found.route == "inelastic" and found.inelastic_nucleon is not None:
+            from adroit.core.dm_state import InteractionModel, OperatorCoefficient
+            n = found.inelastic_nucleon
+            terms = [OperatorCoefficient(operator=1, proton=n.c1_p, neutron=n.c1_n)] if (n.c1_p or n.c1_n) else []
+            if n.c4_p or n.c4_n:
+                terms.append(OperatorCoefficient(operator=4, proton=n.c4_p, neutron=n.c4_n))
+            return InteractionModel(name=self.name or "generic", layer="nonrelativistic", coefficients=terms)
         full = generic_dd.interaction(found.matching, self.name or "generic") if found.route == "tree" else None
         return full[1] if full else super().interaction(p)
 
@@ -330,7 +403,7 @@ class GenericModel(Portal):
         in Ωh²'s tables (``generic_hadronic.today_closed``, C21-02), and where ``today_hadronic`` gives a reason they
         are left out (not computed, not zero)."""
         from adroit.parameter_space.portals import generic_hadronic as gh
-        rates = dict(_today(self.spec_json, self.scan, self.tied, p.m_chi, p.m_med, float(v_rel), self.sommerfeld))
+        rates = dict(_today(self._json(p), self.scan, self.tied, p.m_chi, p.m_med, float(v_rel), self.sommerfeld))
         if not self.today_hadronic(p) and not gh.today_closed(*self.at(p)[:2]):
             return rates
         partons = {"u", "d", "s", "c", "b", "t", "g"} | gh.PARTON_NAMES
@@ -342,7 +415,7 @@ class GenericModel(Portal):
         below 10⁻⁵ included); None elsewhere, where the s-wave is taken from two small speeds
         (``constraints.searches.s_wave``). AL3-09: that extrapolation, right only for σv = a + bv², had given a 100 GeV
         Dirac χ with a 0.1 GeV vector (α = 0.01) 14.7 times its tree rate for the saturated 78."""
-        args = (self.spec_json, self.scan, self.tied, p.m_chi, p.m_med)
+        args = (self._json(p), self.scan, self.tied, p.m_chi, p.m_med)
         if not self.sommerfeld or not (_today_long_range(*args) or _split_today(*args)):
             return None
         return self.sigma_v_today(p, CMB_SPEED)
@@ -368,15 +441,15 @@ class GenericModel(Portal):
             return f"the generic route cannot build the model: {error}"
         if why := _light_higgs(mb, rules) or gh.propagator_reason(mb, rules, fixed=True):
             return why
-        reason = _today_long_range(self.spec_json, self.scan, self.tied, p.m_chi, p.m_med)
-        split = _split_today(self.spec_json, self.scan, self.tied, p.m_chi, p.m_med)
+        reason = _today_long_range(self._json(p), self.scan, self.tied, p.m_chi, p.m_med)
+        split = _split_today(self._json(p), self.scan, self.tied, p.m_chi, p.m_med)
         if (reason or split) and self.sommerfeld and self._enhanced(p):
             return ""
         return reason or (SPLIT_REASON if split else "")
 
     def _enhanced(self, p: Point) -> bool:
         from adroit.parameter_space.portals.generic_id import TODAY_SPEED
-        return _enhanced_today(self.spec_json, self.scan, self.tied, p.m_chi, p.m_med, TODAY_SPEED) is not None
+        return _enhanced_today(self._json(p), self.scan, self.tied, p.m_chi, p.m_med, TODAY_SPEED) is not None
 
     def resummed_line(self, p: Point) -> tuple[str, float | None]:
         """(the rate's source, σv_line in cm³/s) with the Sommerfeld effect on, where the dark matter is a pure
@@ -427,7 +500,7 @@ class GenericModel(Portal):
         """Why the γ-ray lines are undecided (``generic_today.LINES_REASON``: an electroweak multiplet's
         tree-level Sommerfeld lines, where no resummed rate applies), or ""."""
         from adroit.parameter_space.portals import generic_today
-        if not (self.sommerfeld and _today_long_range(self.spec_json, self.scan, self.tied, p.m_chi, p.m_med)
+        if not (self.sommerfeld and _today_long_range(self._json(p), self.scan, self.tied, p.m_chi, p.m_med)
                 and self._enhanced(p)) or self.resummed_line(p)[1] is not None:
             return ""
         found = self.long_range_effects(p)
@@ -458,7 +531,49 @@ def _dm_field(spec: ModelSpec) -> str:
     raise ValueError("no dark-matter field states a mass: name the scanned parameter")
 
 
+def _higgsed(spec: ModelSpec, name: str) -> bool:
+    """Whether ``name`` is a new vector with no stated mass whose mass comes from new scalars' vacuum values (L-2)."""
+    from adroit.model_building.usable_models import _higgses
+    field = next((f for f in spec.fields if f.name == name), None)
+    return field is not None and field.spin == 1 and field.mass_gev is None \
+        and field.role.value != "standard_model" and bool(_higgses(spec, name))
+
+
+def tie_candidates(spec: ModelSpec) -> list[tuple[str, str]]:
+    """(name, what it is) of everything m_med can be tied to on the generic route (OT-01): each mediator with a
+    stated mass; each new vector whose mass comes from a vacuum value (set through ``vacuum_masses``: the vacuum
+    values scaled, the scalars' quartics solved again, so their stated masses hold); each coupling with a value."""
+    out = []
+    for f in spec.fields:
+        if f.role.value == "mediator" and f.mass_gev is not None:
+            out.append((f.name, f"the mass of {f.name} (spin {f.spin:g})"))
+        elif _higgsed(spec, f.name):
+            out.append((f.name, f"the mass of {f.name}, a vector massive through a vacuum value: the vacuum values "
+                                "are scaled for it, each stated scalar mass solved again and each stored quartic kept "
+                                "(a scalar whose quartic is stored moves with its vacuum value)"))
+    out += [(c.name, f"the coupling {c.name}") for c in spec.couplings if c.value is not None and c.value > 0]
+    return out
+
+
+def default_tie(spec: ModelSpec) -> str:
+    """m_med's default: the single mediator with a stated mass (as before 1.0.2); else, among several, the vector
+    mediator with a stated mass, else the one vector massive through a vacuum value (OT-01: the builder's Higgsed
+    B − L had no plane at all); else nothing."""
+    mediators = [f for f in spec.fields if f.role.value == "mediator"]
+    stated = [f for f in mediators if f.mass_gev is not None]
+    if len(mediators) == 1 and stated:
+        return stated[0].name
+    vectors = [f for f in stated if f.spin == 1]
+    if len(vectors) == 1:
+        return vectors[0].name
+    higgsed = [f.name for f in spec.fields if _higgsed(spec, f.name)]
+    return higgsed[0] if len(higgsed) == 1 else ""
+
+
 def _read(spec: ModelSpec, name: str) -> float:
+    if _higgsed(spec, name):                         # its mass as the vacuum gives it (OT-01)
+        from adroit.model_building.spectrum import spectrum
+        return float(spectrum(spec).state(name).mass_gev)
     for f in spec.fields:
         if f.name == name:
             if f.mass_gev is None:                   # the audit's G3/G4-6: float(None) had crashed Track 1
@@ -473,9 +588,38 @@ def _read(spec: ModelSpec, name: str) -> float:
 def _set(spec: ModelSpec, name: str, value: float) -> ModelSpec:
     if not any(x.name == name for x in (*spec.fields, *spec.couplings)):
         raise ValueError(f"{name} is neither a field nor a coupling of the model")
+    if _higgsed(spec, name):                         # its mass through its vacuum values, as the builder does (OT-01)
+        from adroit.model_building.usable_models import vacuum_masses
+        stated = spec.model_copy(update={"fields": [f.model_copy(update={"mass_gev": value}) if f.name == name else f
+                                                    for f in spec.fields]})
+        solved, _notes, problems, _targets = vacuum_masses(stated)
+        if problems:
+            raise ValueError(f"{name} at {value:g} GeV: " + "; ".join(problems))
+        return solved
     fields = [f.model_copy(update={"mass_gev": value}) if f.name == name else f for f in spec.fields]
     couplings = [c.model_copy(update={"value": value}) if c.name == name else c for c in spec.couplings]
     return spec.model_copy(update={"fields": fields, "couplings": couplings})
+
+
+FITTED = "g_chi"                 # the Lagrangian coupling a declared fit of the g_χ slot varies (``GenericModel._json``)
+
+
+@lru_cache(maxsize=256)
+def _fitted(spec_json: str) -> float | None:
+    """The stated value of the coupling ``FITTED`` where the model declares a fit of the g_χ slot; None otherwise."""
+    spec = ModelSpec.model_validate_json(spec_json)
+    fit = spec.physical_fit
+    if fit is None or fit.parameter != "g_chi":
+        return None
+    return next((c.value for c in spec.couplings if c.name == FITTED and c.value is not None), None)
+
+
+@lru_cache(maxsize=256)
+def _with_fitted(spec_json: str, value: float) -> str:
+    """The model with its coupling ``FITTED`` set to ``value``."""
+    spec = ModelSpec.model_validate_json(spec_json)
+    couplings = [c.model_copy(update={"value": value}) if c.name == FITTED else c for c in spec.couplings]
+    return spec.model_copy(update={"couplings": couplings}).model_dump_json()
 
 
 @lru_cache(maxsize=64)
@@ -688,6 +832,18 @@ def _poles(rules) -> list[tuple[float, float]]:
 
 
 @lru_cache(maxsize=64)
+def _bath_poles(spec_json: str, scan: str, tied: str, m_chi: float, m_med: float) -> tuple[tuple[float, float], ...]:
+    """The poles freeze-out and the thermal average read: those some pair of the bath exchanges in its own amplitudes
+    (``_exchanged``, AL7-03's rule), a coannihilation partner's genuine resonance kept. AL9-02 (the auditor's cycle 9): every
+    boson with a width (``_poles``) had reached the relic solve, so a spectator coupled only to muons, narrow enough,
+    refused Ωh² (``RelicUnresolved``) with the rates unchanged."""
+    _, rules, model = _built(spec_json, scan, tied, m_chi, m_med)
+    bath, _, pairs, _ = _bath(spec_json, scan, tied, m_chi, m_med)
+    found = {pole for i, j in pairs for pole in _exchanged(model, bath[i][0], bath[j][0], rules)}
+    return tuple(sorted(found))
+
+
+@lru_cache(maxsize=64)
 def _estimate(spec_json: str, scan: str, tied: str, m_chi: float, m_med: float):
     from adroit.constraints import long_range_bracket
     from adroit.parameter_space.portals import generic_checks
@@ -695,7 +851,8 @@ def _estimate(spec_json: str, scan: str, tied: str, m_chi: float, m_med: float):
     bath, species, pairs, finals = _bath(spec_json, scan, tied, m_chi, m_med)
     if not pairs:
         return None
-    inputs = generic_checks.bracket_inputs(mb, rules, bath, species, pairs, finals, _poles(rules))
+    inputs = generic_checks.bracket_inputs(mb, rules, bath, species, pairs, finals,
+                                           list(_bath_poles(spec_json, scan, tied, m_chi, m_med)))
     return long_range_bracket.bracket(*inputs) if inputs is not None else None
 
 
@@ -791,8 +948,7 @@ def _freeze_out_at(spec_json: str, scan: str, tied: str, m_chi: float, m_med: fl
     _, species, pairs, _ = _bath(spec_json, scan, tied, m_chi, m_med)
     if not pairs:
         return None
-    mb, rules, _ = _built(spec_json, scan, tied, m_chi, m_med)
-    return relic.freeze_out_x_species(species, pairs, _poles(rules))
+    return relic.freeze_out_x_species(species, pairs, list(_bath_poles(spec_json, scan, tied, m_chi, m_med)))
 
 
 # --- the bath and its pairs -------------------------------------------------------------------------------
@@ -937,10 +1093,111 @@ def _components(mb, rules) -> str:
             return (f"several stable components: {name} ({x.mass:.6g} GeV) is joined to the dark matter by no "
                     "interaction, so its number is conserved (each generation's, where the couplings conserve "
                     "flavour); ADROIT computes one component's relic")
-        if abs(x.charge) < 1e-9 and x.colour == "1" and abs(x.mass - dm.mass_gev) <= DEGENERATE_RELIC * dm.mass_gev:
-            return (f"several stable components: {name} is degenerate with the dark matter ({x.mass:.6g} GeV) and "
-                    "cannot decay to it; ADROIT computes one component's relic")
+    reached = _reaches(rules, dm)
+    for name, x in sorted(odd.items(), key=lambda item: item[1].mass):
+        if name == dm.name or abs(x.charge) >= 1e-9 or x.colour != "1":
+            continue
+        state, through = reached.get(name, (OPEN, ""))
+        if state == UNRESOLVED and through:
+            return (f"several stable components may remain: {name}, {1e6 * (x.mass - dm.mass_gev):.4g} keV above the "
+                    f"dark matter, decays to it only through {through}, a charged or coloured state whose own decay "
+                    "to it is not established; ADROIT computes one component's relic")
+        if state == CLOSED:
+            if abs(x.mass - dm.mass_gev) <= DEGENERATE_RELIC * dm.mass_gev:
+                return (f"several stable components: {name} is degenerate with the dark matter ({x.mass:.6g} GeV) "
+                        "and has no open decay to it; ADROIT computes one component's relic")
+            return (f"several stable components: {name}, {1e6 * (x.mass - dm.mass_gev):.4g} keV above the dark "
+                    "matter, has no open decay to it, directly or through a lighter partner (no boson joining them is "
+                    "lighter than the gap, and no fermion pair it couples to is below it); ADROIT computes one "
+                    "component's relic")
+        if state == UNRESOLVED:
+            return (f"several stable components may remain: {name}, {1e6 * (x.mass - dm.mass_gev):.4g} keV above the "
+                    "dark matter, can decay to it only to hadrons through its quark couplings, at a gap where whether "
+                    "a hadronic final state is open depends on the current (isoscalar or isovector, vector or scalar) "
+                    "and is not computed; ADROIT computes one component's relic")
     return ""
+
+
+HADRON_THRESHOLD = 0.1349768        # GeV: the lightest hadron (π⁰), below which a quark pair is no final state
+HADRON_OPEN = 2.0                   # GeV above the quark pair's masses: a quark pair is open to hadrons, whatever the current
+NUMERICAL_GAP = 1e-12               # relative: a smaller splitting is the diagonalisation's rounding, not a gap
+OPEN, UNRESOLVED, CLOSED = "open", "unresolved", "closed"
+
+
+def _decays(rules, dm: str, partner: str, gap: float) -> str:
+    """Whether ``partner`` decays to ``dm`` at tree level within their mass ``gap`` (GeV), directly: ``OPEN`` through a
+    boson joining them that is lighter than the gap (two bodies; a photon included), or off-shell to a Standard Model
+    fermion pair whose two masses together are below it (the auditor's OS-02: twice the first leg's mass had been used);
+    ``CLOSED`` where no such channel is open. A quark pair is closed below the lightest hadron, open from 2 GeV above
+    its quarks' masses, and ``UNRESOLVED`` between: which hadronic final state is open there depends on the current
+    (an isoscalar vector has no one-pion channel; the auditor's OS-02), which ADROIT does not compute. The owner's decision of
+    2026-12-01 (the auditor's OIR-08: the relic had been undecided only within a relative mass tolerance)."""
+    if gap <= 0:
+        return CLOSED
+    particles = {x.name: x for x in rules.particles}
+    bosons = set()
+    for v in rules.vertices:
+        legs = [leg.rstrip("~") for leg in v.legs]
+        if dm in legs and partner in legs:
+            bosons |= {leg for leg in legs if leg not in (dm, partner) and leg in particles
+                       and particles[leg].spin != 0.5}
+    found = CLOSED
+    for boson in bosons:
+        if particles[boson].mass < gap:
+            return OPEN
+        for v in rules.vertices:
+            if v.kind not in ("FFV", "FFS") or v.legs[2].rstrip("~") != boson:
+                continue
+            pair = [particles.get(leg.rstrip("~")) for leg in v.legs[:2]]
+            if any(f is None or f.parity != 1 for f in pair):
+                continue
+            masses = sum(f.mass for f in pair)
+            if all(f.colour == "1" for f in pair):
+                if masses < gap:
+                    return OPEN
+            elif gap >= masses + HADRON_OPEN:
+                return OPEN
+            elif gap > HADRON_THRESHOLD:
+                found = UNRESOLVED
+    return found
+
+
+ASSUMED = "assumed"
+
+
+def _reaches(rules, dm) -> dict[str, tuple[str, str]]:
+    """Each Z₂-odd state's decay to the dark matter, by mass from the lightest (the auditor's OS-02: only a direct decay had
+    been sought, so a partner decaying through a lighter one was called stable), with the charged or coloured state an
+    unresolved one depends on ("" if none): ``OPEN`` where it decays, directly or to a lighter state shown to;
+    ``UNRESOLVED`` where its only such channels are unresolved (``_decays``) or lead through a state not shown to;
+    else ``CLOSED``. A charged or coloured state with no decay shown is ``ASSUMED``: never itself a second component
+    here, as before (its being the lightest is ``_charged_relic``'s), and never a proof of another's decay (the auditor's
+    OT2-03: an assumed one had carried a neutral partner's cascade to the dark matter). A splitting at the
+    diagonalisation's rounding is none."""
+    odd = sorted((x for x in rules.particles if x.parity == -1), key=lambda x: x.mass)
+    reached = {dm.name: (OPEN, "")}
+    for x in odd:
+        if x.name in reached:
+            continue
+        state, through = CLOSED, ""
+        for y in odd:
+            below, via = reached.get(y.name, (CLOSED, ""))
+            if below == CLOSED or y.mass >= x.mass or x.mass - y.mass <= NUMERICAL_GAP * x.mass:
+                continue
+            channel = _decays(rules, y.name, x.name, x.mass - y.mass)
+            if channel == OPEN and below == OPEN:
+                state, through = OPEN, ""
+                break
+            if channel == CLOSED:
+                continue
+            if below == ASSUMED or (below == UNRESOLVED and via):
+                state, through = UNRESOLVED, via or y.name
+            elif state != UNRESOLVED or through:
+                state, through = UNRESOLVED, ""
+        if state != OPEN and (abs(x.charge) >= 1e-9 or x.colour != "1"):
+            state, through = ASSUMED, ""
+        reached[x.name] = (state, through)
+    return reached
 
 
 def _thermal_history(mb, rules, model, x_f: float) -> str:
@@ -1070,11 +1327,16 @@ def _nodes(threshold: float, finals_threshold: float, poles: list[tuple[float, f
 
 def _unresolved_pole(mb, rules, model) -> str:
     """Why Ωh² is not computed: an s-channel pole of the dark matter's pair narrower than the tables resolve (Γ/M below
-    ``POLE_FLOOR``; at 10⁻¹³ their average was a quarter of the pole's), within the thermal reach; else "" (AL3-02)."""
+    ``POLE_FLOOR``; at 10⁻¹³ their average was a quarter of the pole's), within the thermal reach, at or above the
+    pair's threshold less a few widths (as ``relic.resolvable``: a pole far below it is never reached, AL4-09); else ""
+    (AL3-02)."""
+    from adroit.constraints.relic import POLE_FLOOR as RELIC_FLOOR
     dm = mb.spectrum.dark_matter()
     anti = dm.name if dm.kind in ("real", "majorana", "vector") else f"{dm.name}~"
-    for mass, width in _s_channel(model, dm.name, anti, rules):
-        if 0.0 < width < POLE_FLOOR * mass and mass / (2.0 * dm.mass_gev) - 1.0 < U_MAX:
+    for mass, width in _exchanged(model, dm.name, anti, rules):     # its own amplitudes' poles (AL9-02)
+        u_r = mass / (2.0 * dm.mass_gev) - 1.0
+        reach = -30.0 * max(width / (4.0 * dm.mass_gev), RELIC_FLOOR)
+        if 0.0 < width < POLE_FLOOR * mass and reach < u_r < U_MAX:
             return (f"an s-channel resonance at {mass:.4g} GeV with Γ/M = {width / mass:.2g} is narrower than the generic "
                     f"engine's cross-section tables resolve (Γ/M below {POLE_FLOOR:g})")
     return _unresolved_threshold(mb, rules, model)

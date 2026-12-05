@@ -47,8 +47,8 @@ def _value(spec: ModelSpec, term: ModelTerm) -> float:
 
 def _yukawa_value(spec: ModelSpec, term: ModelTerm, name: str, family: str) -> float:
     """Preserve a linear own-mass Yukawa and any explicit electroweak scale."""
-    from adroit.core.arithmetic import check_formula
-    expr = sympy.sympify(check_formula(term.coupling))           # never text SymPy would run as Python
+    from adroit.core.arithmetic import formula_expr
+    expr = formula_expr(term.coupling)           # never text SymPy would run as Python
     masses = {s for s in expr.free_symbols if str(s).startswith("m_")}
     allowed = {f"m_{name}", "m_q" if family == "quark" else "m_l", "m_f"}
     if len(masses) != 1 or str(next(iter(masses))) not in allowed:
@@ -119,7 +119,7 @@ def _sectors(spec: ModelSpec, term) -> set[str]:
     return {sector(spec.field(o.field)) for o in term.fields} - {None}
 
 
-def classify(spec: ModelSpec, generic_route: bool = True) -> tuple[Spin1Class | ScalarClass | Portal, Point, list[str]]:
+def classify(spec: ModelSpec, generic_route: bool = True, tie: str = "") -> tuple[Spin1Class | ScalarClass | Portal, Point, list[str]]:
     """(class, parameter point, notes): a DM13 class, or else a portal of the library, or else the generic route (G4:
     the model computed from its own Feynman rules; ``generic_route=False`` refuses instead). Raises Unsupported.
 
@@ -129,6 +129,15 @@ def classify(spec: ModelSpec, generic_route: bool = True) -> tuple[Spin1Class | 
 
     A standard-library model no general map computes with its entry's engine is read with that engine first
     (``standard_binding``, OB-11), when it is the entry's own typed model."""
+    if tie:                             # m_med tied as chosen: the generic route's coordinate (OT-01)
+        from adroit.parameter_space.portals.generic import GenericModel
+        try:
+            engine = GenericModel.for_spec(spec, tie=tie)
+            point = engine.point()
+            engine.at(point)
+        except (ValueError, KeyError) as error:
+            raise Unsupported(f"the generic route with m_med tied to {tie}: {error}") from None
+        return engine, point, [f"the generic route (G4), m_med tied to {tie} as chosen"]
     from adroit.parameter_space import standard_binding
     bound = standard_binding.bind(spec)
     if bound is not None:
@@ -214,8 +223,8 @@ def flavour_tie(spec: ModelSpec) -> set[str]:
 
 def _bare(coupling: str) -> sympy.Expr:
     """A coupling without its masses and electroweak scale: g·m_q/v → g."""
-    from adroit.core.arithmetic import check_formula
-    expr = sympy.sympify(check_formula(coupling))               # never text SymPy would run as Python
+    from adroit.core.arithmetic import formula_expr
+    expr = formula_expr(coupling)               # never text SymPy would run as Python
     return expr.subs({s: 1 for s in expr.free_symbols if str(s).startswith("m_") or str(s) == "v"})
 
 

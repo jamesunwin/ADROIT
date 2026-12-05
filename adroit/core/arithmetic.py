@@ -120,6 +120,22 @@ def check_formula(expression: str) -> str:
     return expression
 
 
+FORMULA_CONSTANTS = frozenset({"I", "pi"})          # the names SymPy keeps as its own: the imaginary unit and π
+
+
+def formula_expr(expression: str):
+    """A coupling formula as a SymPy expression (``check_formula`` first): every name it does not call is a plain
+    symbol, apart from ``FORMULA_CONSTANTS``. A bare ``sympify`` had read ``Lambda``, ``E``, ``beta``, ``gamma``, ``S``,
+    ``N`` and ``Q`` as SymPy's own objects, so ``c/Lambda`` was not read and its dimension never checked (AL4-13 c)."""
+    import sympy
+    text = check_formula(expression)
+    tree = ast.parse(text.strip(), mode="eval")
+    called = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
+    names = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and id(n) not in called
+             and n.id not in FORMULA_CONSTANTS}
+    return sympy.sympify(text, locals={name: sympy.Symbol(name) for name in names})
+
+
 def evaluate(expression: str, values: Mapping[str, float]) -> float:
     """The value of ``expression`` with the slots set to ``values``.
 

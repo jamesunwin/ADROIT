@@ -205,10 +205,18 @@ def responses(isotope: Isotope, q_gev: np.ndarray, model: NuclearModel) -> np.nd
     q = np.atleast_1d(np.asarray(q_gev, dtype=float))
     if model is NuclearModel.klos:
         return _klos(isotope, q)
-    if model is NuclearModel.haxton_2022 and haxton.density_matrix_file(isotope) is not None:
-        return haxton.responses(isotope, q, oscillator_length_fm(isotope.mass_number))
     if model is NuclearModel.haxton_2022:
-        return responses(isotope, q, NuclearModel.shell_model)
+        # F1-01 (1.0.2): an isotope whose revised matrix the release publishes is computed with it or refused, at the
+        # lowest level too, never with the shell model under the same name; one with none published takes the shell
+        # model, by design and recorded (``describe``)
+        if not haxton.published(isotope):
+            return responses(isotope, q, NuclearModel.shell_model)
+        if haxton.density_matrix_file(isotope) is None:
+            raise haxton.ResponsesUnavailable(
+                f"the revised nuclear responses (haxton_2022) need Haxton & McElvain's density matrix for "
+                f"{isotope.name}, which is not installed: fetch {haxton.ELASTIC!r} again; nothing was computed with "
+                "another prescription")
+        return haxton.responses(isotope, q, oscillator_length_fm(isotope.mass_number))
     if model is NuclearModel.shell_model and has_shell_model(isotope):
         return _shell_model(isotope, q)
     return _approximate(isotope, q)

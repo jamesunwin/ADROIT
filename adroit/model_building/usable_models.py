@@ -36,7 +36,7 @@ from fractions import Fraction
 
 import sympy
 
-from adroit.core.arithmetic import check_formula
+from adroit.core.arithmetic import formula_expr
 from adroit.core.model_spec import FieldRole, ModelCoupling, ModelField, ModelSpec, ModelTerm, Occurrence
 from adroit.model_building.content import snap
 from adroit.model_building.gauge_basis import GaugeBasisError
@@ -179,7 +179,7 @@ def prepare(spec: ModelSpec) -> ModelSpec:
 
 def _vanishes(term: ModelTerm, zero: set[str]) -> bool:
     """Whether a term's coefficient is zero once the couplings ``zero`` are."""
-    expr = sympy.sympify(check_formula(term.coupling))
+    expr = formula_expr(term.coupling)
     hit = {s: 0 for s in expr.free_symbols if str(s) in zero}
     return bool(hit) and sympy.simplify(expr.subs(hit)) == 0
 
@@ -191,7 +191,8 @@ def potential_couplings(spec: ModelSpec) -> set[str]:
     every proposal was a saddle. The values call asks for these in V and ``finish`` writes −λ in L."""
     by_name = {f.name: f for f in spec.fields}
     scalar = lambda t: t.lorentz == "scalar" and all(by_name[o.field].spin == 0 for o in t.fields)  # noqa: E731
-    names = {t.coupling.strip() for t in spec.terms if scalar(t)}
+    # a bare coupling only: a formula (lam_H_S**2) is not converted by ``finish``, so it is never called "in V" (UO-16)
+    names = {t.coupling.strip() for t in spec.terms if scalar(t) and re.fullmatch(r"[A-Za-z_]\w*", t.coupling.strip())}
     return {n for n in names if all(scalar(t) for t in spec.terms if n in re.findall(r"[A-Za-z_]\w*", t.coupling))}
 
 
@@ -222,7 +223,7 @@ def inert(spec: ModelSpec) -> str:
 
 def _zero_at(term: ModelTerm, known: dict[str, float]) -> bool:
     """Whether the term's coefficient is zero at the model's values (every symbol it holds known)."""
-    expr = sympy.sympify(check_formula(term.coupling))
+    expr = formula_expr(term.coupling)
     names = {str(s) for s in expr.free_symbols}
     # .is_zero, not == 0: SymPy's Float(0.0) does not equal its Integer 0
     return names <= known.keys() and bool(sympy.simplify(expr.subs({s: known[str(s)] for s in expr.free_symbols})).is_zero)
@@ -283,7 +284,7 @@ def _universal_notes(spec: ModelSpec, kept: list[ModelTerm], couplings: list[Mod
     notes = []
     for t in kept:
         fields = universal(spec, t)
-        for name in sorted(str(s) for s in sympy.sympify(check_formula(t.coupling)).free_symbols):
+        for name in sorted(str(s) for s in formula_expr(t.coupling).free_symbols):
             if fields and value.get(name):
                 notes.append(f"{name} = {value[name]:g} applies alike to all three generations of "
                              f"{' and '.join(fields)}: the model takes the Standard Model's flavour structure universal "
@@ -306,23 +307,55 @@ def breaks_number(spec: ModelSpec, term: ModelTerm) -> str:
     return moved[0] if len(moved) == 1 else ""
 
 
+def splits_mass(spec: ModelSpec, term: ModelTerm, field: str) -> bool:
+    """Whether a term breaking ``field``'s number is quadratic in it at the vacuum, and so splits its components in
+    mass: every other field one with a vacuum value (φφ, H†Hφφ, Sφφ with ⟨S⟩), and ``field`` twice, or at least twice
+    where it has a vacuum value of its own, the rest of its occurrences set to that value (B2-13: S⁴ + h.c. with ⟨S⟩ ≠ 0
+    is 6⟨S⟩²S² + …, and splits S's components; it had been said to add no mass term). A holomorphic φ⁴ or φ³ at zero
+    vacuum breaks the number and splits nothing (UO-12)."""
+    by_name = {f.name: f for f in spec.fields}
+    mine = [o for o in term.fields if o.field == field]
+    others = [by_name.get(o.field) for o in term.fields if o.field != field]
+    vacuum = lambda f: f is not None and (bool(f.vev_gev) or (f.role is FieldRole.standard_model and f.spin == 0  # noqa: E731
+                                                               and f.charges.su2 == 2))
+    own = by_name.get(field)
+    quadratic = len(mine) == 2 or (len(mine) > 2 and own is not None and bool(own.vev_gev))
+    return quadratic and all(vacuum(f) for f in others)
+
+
 def _number_notes(spec: ModelSpec, kept: list[ModelTerm], couplings: list[ModelCoupling]) -> list[str]:
-    """One statement per coupling with a non-zero value on a term that breaks a complex field's number."""
+    """One statement per coupling with a non-zero value on a term that breaks a complex field's number: its components
+    split in mass only where the term is quadratic in it at the vacuum (``splits_mass``; UO-12: a holomorphic φ⁴ at
+    zero vacuum had been said to split φ, which stays at one mass)."""
     value = {c.name: c.value for c in couplings}
     notes = []
     for t in kept:
         if not (field := breaks_number(spec, t)):
             continue
-        for name in sorted(str(s) for s in sympy.sympify(check_formula(t.coupling)).free_symbols):
+        for name in sorted(str(s) for s in formula_expr(t.coupling).free_symbols):
             if value.get(name):
-                notes.append(f"{name} = {value[name]:g} breaks the number of {field}: its components are split in mass "
-                             "and are separate particles, not one complex (Dirac) particle")
+                notes.append(f"{name} = {value[name]:g} breaks the number of {field}: " + (
+                    "its components are split in mass and are separate particles, not one complex (Dirac) particle"
+                    if splits_mass(spec, t, field) else
+                    "the term changes it, but at the vacuum it adds no mass term, so it does not split its components "
+                    "in mass by itself"))
     return notes
 
 
 PHYSICAL_TOLERANCE = 1e-7          # relative, on the dark matter's physical mass
 PHYSICAL_STEPS = 40
-SADDLE_CLIMBS = 12                 # doublings of the trial m² out of a saddle: up to about 4000 × m² (L-8)
+SADDLE_REACH = 100.0               # the climb out of a saddle goes to this times the spectrum's scale (UO-18; L-8)
+ELECTROWEAK_VEV = 246.22           # GeV
+
+
+def spectrum_scale(spec: ModelSpec, target: float) -> float:
+    """The model's own mass scale (GeV), which bounds the search for a Lagrangian mass: the largest of the requested
+    mass, every stated mass and vacuum value, and √|c| v for each coupling's value c at the electroweak scale v
+    (UO-18: the bound had been relative to the requested mass alone)."""
+    masses = [target, ELECTROWEAK_VEV] + [abs(x.mass_gev) for x in spec.fields if x.mass_gev] + [
+        abs(x.vev_gev) for x in spec.fields if x.vev_gev]
+    couplings = [abs(c.value) ** 0.5 * ELECTROWEAK_VEV for c in spec.couplings if c.value]
+    return max(masses + couplings)
 
 
 def physical_mass(spec: ModelSpec) -> tuple[ModelSpec, list[str], list[str]]:
@@ -333,7 +366,9 @@ def physical_mass(spec: ModelSpec) -> tuple[ModelSpec, list[str], list[str]]:
     (the lightest neutral, colourless Z₂-odd state) has the stated mass at the proposed couplings: by fixed-point steps
     in m² for a scalar (the Higgs shifts m², and μ² may be smaller than m²) and in m for a fermion. Returns the model,
     its notes, and its problems (a physical mass no real Lagrangian mass gives). The library's own maps read the
-    stated mass as physical already, and are left alone."""
+    stated mass as physical already, and are left alone. Every failed solve is an ``UNSOLVED`` problem naming the
+    stated mass not reached, which blocks the model (the auditor's UO-17: a saddle no climb lifted, or the engine stopping
+    mid-solve, had left the model offered with its dark matter at another mass)."""
     from adroit.model_building.spectrum import spectrum
     from adroit.parameter_space.classify import Unsupported, classify
     dark = [f for f in spec.fields if f.role is FieldRole.dark_matter and f.mass_gev and not f.vev_gev
@@ -350,31 +385,39 @@ def physical_mass(spec: ModelSpec) -> tuple[ModelSpec, list[str], list[str]]:
         return spec, [], []
     try:
         power = 2 if f.spin == 0 else 1
-        x, climbs = target ** power, 0
-        for _ in range(PHYSICAL_STEPS):
+        # the climb out of a saddle is bounded by the spectrum's own scale, not the requested mass (UO-18: a 2 GeV
+        # doublet's solution lies at a bare mass of 195 GeV, beyond twelve doublings of 2 GeV)
+        reach = SADDLE_REACH * spectrum_scale(spec, target) ** power
+        x, steps = target ** power, 0
+        while steps < PHYSICAL_STEPS:
             trial = _with_mass(spec, f.name, x ** (1 / power))
             try:
                 got = spectrum(trial).dark_matter().mass_gev
             except GaugeBasisError as error:
                 if "saddle" not in str(error):
                     raise
-                if climbs == SADDLE_CLIMBS:              # not the dark matter's own: its mass cannot lift it
-                    return spec, [], [f"at these couplings {error}, whatever the Lagrangian mass of {f.name}"]
-                climbs += 1                              # L-8: the trial mass was too low; raise it, then solve
-                x = 2 * x + target ** power
+                if x > reach:                            # the search reached its limit, beyond the spectrum's scale
+                    return spec, [], [UNSOLVED + f"the dark matter's stated mass, {target:g} GeV, was not reached: at "
+                                      f"these couplings {error}, and no Lagrangian mass of {f.name} up to "
+                                      f"{reach ** (1 / power):.4g} GeV (beyond the spectrum's own scale) removes it; "
+                                      "the search reached its limit"]
+                x = 2 * x + target ** power              # L-8: the trial mass was too low; raise it, then solve
                 continue
+            steps += 1
             if abs(got - target) <= PHYSICAL_TOLERANCE * target:
                 break
             x += target ** power - got ** power
             if x <= 0:                                   # left without a mass, so not offered (as a conflict is)
                 return _with_mass(spec, f.name, None), [], [
-                    f"the dark matter's stated mass, {target:g} GeV, cannot be its physical mass at these couplings: "
+                    UNSOLVED + f"the dark matter's stated mass, {target:g} GeV, cannot be its physical mass at these "
+                    "couplings: "
                     f"{f.name}'s Lagrangian mass² would have to be negative, since the Higgs adds more than m² to it"]
         else:
             return _with_mass(spec, f.name, None), [], [
-                f"the Lagrangian mass of {f.name} giving the dark matter {target:g} GeV was not found"]
-    except (ValueError, ArithmeticError, Unsupported):
-        return spec, [], []                              # the engine's own refusal is said by usable()
+                UNSOLVED + f"the Lagrangian mass of {f.name} giving the dark matter {target:g} GeV was not found"]
+    except (ValueError, ArithmeticError, Unsupported) as error:  # never offered at a mass it was not solved for (UO-17)
+        return spec, [], [UNSOLVED + f"the dark matter's stated mass, {target:g} GeV, was not reached: the solve for "
+                          f"{f.name}'s Lagrangian mass stopped: {error}"]
     if abs(x ** (1 / power) - target) <= PHYSICAL_TOLERANCE * target:
         return spec, [], []
     lagrangian = x ** (1 / power)
@@ -535,30 +578,73 @@ _STOP = {"the", "and", "for", "from", "with", "that", "this", "into", "enter", "
 _NEGATIONS = {"not", "no", "never", "none", "without", "nor"}
 
 
+def _tokens(note: str) -> list[str]:
+    """A note's tokens in order: every identifier exactly as written where it is a symbol (H and h, g1 and g2, χ and φ:
+    B1-02), an ordinary word of four or more letters case-folded and without a plural's s, each number with its sign
+    (+100 and −100 keV differ), and negations; stop words dropped (R7-01; UO-09)."""
+    out = []
+    for m in re.finditer(r"(?<![\w.])[+\-]?\d+(?:\.\d+)?|[^\W_][\w]*", note.replace("\u2212", "-")):
+        w = m.group(0)
+        if w[0] in "+-" or w[0].isdigit():
+            out.append(w.lstrip("+"))
+        elif w.lower() in _STOP:
+            continue
+        elif w.isalpha() and len(w) > 3:
+            low = w.lower()
+            out.append(low[:-1] if low.endswith("s") else low)
+        else:
+            out.append(w)                                 # a symbol: as written
+    return out
+
+
 def _words(note: str) -> set[str]:
-    """A note's content words, numbers and negations kept (the auditor's UO-09: 100 and 200 keV, or a negated note and its
-    opposite, had read alike)."""
-    words = re.findall(r"[a-z]+|\d+(?:\.\d+)?", note.lower())
-    return {w.rstrip("s") if w[0].isalpha() else w for w in words
-            if (w in _NEGATIONS or w[0].isdigit() or (len(w) > 2 and w not in _STOP))}
+    return set(_tokens(note))
+
+
+# a predicate that says what is done with a thing: a note with one is merged only in order (B1-02)
+_PREDICATES = {"omitted", "retained", "kept", "included", "excluded", "dropped", "neglected", "ignored", "added",
+               "removed", "set", "fixed", "assumed", "taken"}
+
+
+def _clauses(note: str) -> list[list[str]]:
+    """A note's clauses (split at commas and semicolons), each as its tokens in order."""
+    return [w for part in re.split(r"[,;]", note) if (w := _tokens(part))]
+
+
+def _in_order(short: list[str], long: list[str]) -> bool:
+    found = iter(long)
+    return all(any(w == x for x in found) for w in short)
+
+
+def _within(short: str, long: str) -> bool:
+    """Whether everything ``short`` says is said in ``long``: each of its clauses within one clause of ``long``, its
+    tokens in the same order, both negated or neither (B1-02: "muon omitted and tau retained" and its reverse had
+    the same words). The paraphrase L-6 merges ("Loop mass splitting" in "Radiative mass splittings … from
+    electroweak loops") is kept by one narrow rule: a short note of at most three tokens and no predicate may be
+    contained in any order."""
+    theirs = _clauses(long)
+    mine = _clauses(short)
+
+    def holds(a: list[str], b: list[str]) -> bool:
+        same_sign = bool(set(a) & _NEGATIONS) == bool(set(b) & _NEGATIONS)
+        loose = len(a) <= 3 and not (set(a) & _PREDICATES) and set(a) <= set(b)
+        return same_sign and (_in_order(a, b) or loose)
+    return bool(mine) and all(any(holds(a, b) for b in theirs) for a in mine)
 
 
 def distinct(notes: list[str]) -> list[str]:
     """The notes with repeats merged (L-6, 2026-11-21: the two calls had said the same omission two or three ways,
     "Loop mass splitting" beside "Radiative charged-neutral mass splitting (~166 MeV)"), keeping the longer, which
-    says more, in the first one's place. Two notes are one only where every content word, number and negation of the
-    shorter is in the longer and both are negated or neither (the auditor's UO-09: "Electron coupling omitted" and "Muon
-    coupling omitted" had merged at a 60% overlap); when unsure, both are kept."""
+    says more, in the first one's place. Two notes are one only where they are the same, or where each clause of one
+    is wholly within a clause of the other, every identifier, sign, number and negation kept (``_within``; the auditor's
+    UO-09 and R7-01: "Electron coupling omitted" and "Muon coupling omitted", H and S, χ and φ, +100 and −100 keV, and
+    two notes pairing the same species with opposite predicates had merged); when unsure, both are kept."""
     kept: list[str] = []
     for note in (n.strip() for n in notes):
         if not note:
             continue
-        mine = _words(note)
         for k, other in enumerate(kept):
-            theirs = _words(other)
-            small, large = (mine, theirs) if len(mine) <= len(theirs) else (theirs, mine)
-            if note == other or (small and small <= large
-                                 and bool(mine & _NEGATIONS) == bool(theirs & _NEGATIONS)):
+            if note == other or _within(note, other) or _within(other, note):
                 kept[k] = max(other, note, key=len)
                 break
         else:
@@ -599,7 +685,7 @@ def finish(spec: ModelSpec, values: dict[str, tuple[float, str]], not_encoded: l
             notes.append(f"{t.text or t.coupling} is left out ({t.coupling} = 0): {ZERO_NOTE}")
         else:
             kept.append(t)
-    used = {str(s) for t in kept for s in sympy.sympify(check_formula(t.coupling)).free_symbols}
+    used = {str(s) for t in kept for s in formula_expr(t.coupling).free_symbols}
     couplings = [c for c in couplings if c.name not in zero] + [          # a zero inside a term that remains
         c.model_copy(update={"value": 0.0, "justification": f"zero: {ZERO_NOTE}"})
         for c in spec.couplings if c.name in zero and c.name in used]

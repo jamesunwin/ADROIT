@@ -366,7 +366,7 @@ class ExperimentalExtraction:
         revision=self.catalog.load(steps[-1].output_revision if steps else scope.revision)
         units=self.prepare(session,batch)
         args=(s.model,[u.model_dump(mode='json',exclude={'image'}) for u in units],revision.dossier.model_dump(mode='json'),
-              [self.catalog.asset_path(u.image) for u in units if u.image],instructions)
+              [self.catalog.asset_image(u.image) for u in units if u.image],instructions)
         bound,trimmed=estimate(*args),estimate(*args,trimmed=True)
         read={i for step in steps for i in step.unit_ids}
         selected={i for b in scope.batches for i in b}
@@ -413,7 +413,7 @@ class ExperimentalExtraction:
                 if hasattr(llm,'invocation'):
                     llm.invocation=invocation
                 answer=extract(llm,model,[u.model_dump(mode='json',exclude={'image'}) for u in units],
-                               prior.dossier.model_dump(mode='json'),[self.catalog.asset_path(u.image) for u in units if u.image],
+                               prior.dossier.model_dump(mode='json'),[self.catalog.asset_image(u.image) for u in units if u.image],
                                instructions,trimmed)
                 atomic_json(self._pending(session,invocation),answer.model_dump(mode='json'))
             step=self._publish(session,prior,steps,units,answer,instructions,trimmed)

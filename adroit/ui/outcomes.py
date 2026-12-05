@@ -58,11 +58,13 @@ def outcome(root: Path, folder: Path, job: engine.Job) -> Outcome:
         return incomplete(job)
     make = {"model_intake": model_outcome, "source_interpretation": extraction_outcome,
             "source_import": source_draft_outcome, "discovery": discovery_outcome, "signal_draft": signal_draft_outcome,
-            "promotion": promotion_outcome}.get(kind, study_outcome)
+            "promotion": promotion_outcome, "record_check": record_check_outcome,
+            "plane_choice": plane_choice_outcome}.get(kind, study_outcome)
     return make(root, folder, job)
 
 
-EXPORTS = ("model_intake", "source_interpretation", "source_import", "discovery")   # written by ``durable.export``
+EXPORTS = ("model_intake", "source_interpretation", "source_import", "discovery",   # written by ``durable.export``
+           "record_check")
 
 
 def incomplete(job: engine.Job | None = None) -> Outcome:
@@ -240,6 +242,60 @@ def extraction_outcome(root: Path, folder: Path, job: engine.Job) -> Outcome:
                    primary=resume[0] if resume and job.status != "running" else None)
 
 
+def plane_choice_outcome(root: Path, folder: Path, job: engine.Job) -> Outcome:
+    """The model builder's plane (``models plane``, OT-01): its proposal, checked, and Track 1's form with it filled in,
+    to see and edit before scanning; nothing was scanned."""
+    from adroit.orchestrator.plane_choice import PlaneChoice, form_link
+    try:
+        choice = PlaneChoice.model_validate_json((folder / "plane.json").read_text())
+    except (OSError, ValueError):
+        choice = None
+    if choice is not None:
+        return Outcome(output="plane_choice", headline="The model builder's plane, checked",
+                       detail=f"m_med is {choice.tie}; x {choice.x}; y {choice.y}. Why: {choice.reason} Nothing was "
+                              "scanned: open it in the form, see and edit it, then Scan.",
+                       primary=Link(label="Open it in Track 1's form", target=form_link(choice)))
+    headline, detail = unfinished(job, "Plane choice")
+    if job.status == "completed":
+        headline, detail = ("Finished, but the proposal is not available",
+                            "The run ended normally, but its record (plane.json) is missing or unreadable.")
+    return Outcome(output="none", headline=headline, detail=detail)
+
+
+def record_check_outcome(root: Path, folder: Path, job: engine.Job) -> Outcome:
+    """A record check (``experiments check``): how it ended, the revision it checked last and its mismatches, and its
+    session (PR-11: it had read as a run that made no study, with no link and its spending unreported)."""
+    from adroit.core.record_check import CheckOutcome
+    session = _argument(job)
+    links = [Link(label="Open the check's session",          # its own page (B2-11: not the interpretation session's)
+                  target="/experiments/record_check?" + urlencode({"session": session}))] if session else []
+    try:
+        done = CheckOutcome.model_validate_json((folder / "record_check.json").read_text())
+    except (OSError, ValueError):
+        done = None
+    if done is not None:
+        revision = Link(label="Open the revision it checked last",
+                        target="/experiments/view?" + urlencode({"reference": done.final_revision}))
+        listed = "; ".join(done.mismatches[:3]) + (f"; and {len(done.mismatches) - 3} more"
+                                                   if len(done.mismatches) > 3 else "")
+        if done.status == "approved":
+            headline, detail = ("Record check passed", f"The checking model approved the result: a model's check, not "
+                                f"a person's review (review {done.review_id}).")
+        elif done.status == "needs_you":
+            headline, detail = ("Record check: mismatches for you to resolve",
+                                (f"Mismatches: {listed}." if listed else "") + (f" {done.why}." if done.why else ""))
+        else:
+            headline, detail = "Record check stopped", (done.why or "It stopped before an answer.") + \
+                " The checks and revisions made so far are kept."
+        return Outcome(output="record_check", headline=headline, detail=detail.strip(), primary=revision, links=links)
+    headline, detail = unfinished(job, "Record check")
+    if job.status == "completed":
+        headline, detail = ("Finished, but the check's outcome is not available",
+                            "The run ended normally, but its record (record_check.json) is missing or unreadable.")
+    return Outcome(output="none", headline=headline, detail=detail,                    # its session's page, running
+                   primary=links[0] if links and job.status != "running" else None, links=links)    # too (B2-11)
+
+
 def discovery_outcome(root: Path, folder: Path, job: engine.Job) -> Outcome:
     """A constraint discovery (``constraints discover`` or ``resume``): its session's page, with the stages done and
     those that stopped."""
@@ -315,7 +371,8 @@ def promotion_outcome(root: Path, folder: Path, job: engine.Job) -> Outcome:
         headline, detail = unfinished(job, "Promotion")
         primary = Link(label="Open the signal study", target=target) if target and job.status != "running" else None
         return Outcome(output="none", headline=headline, detail=detail, primary=primary)
-    made, without, why = promoted(folder)
+    record, why = promotion_record(folder, job)
+    made, without = (len(record.children), dict(record.undetermined)) if record is not None else (None, {})
     if made is None:
         return Outcome(output="promotion", headline="Promotion complete",
                        detail=f"What it made cannot be read here ({why}); this run's log lists its studies and why any "
@@ -327,26 +384,69 @@ def promotion_outcome(root: Path, folder: Path, job: engine.Job) -> Outcome:
         return Outcome(output="none", headline="Promotion complete: no study was made",
                        detail=f"No candidate could be studied. {reasons}.",
                        primary=Link(label="Back to the signal study", target=target) if target else None)
-    detail = (f"{made} stud{'y' if made == 1 else 'ies'}, each listed under the signal study."
-              + (f" Without a study: {reasons}." if without else ""))
+    gone = [c for c in record.children if not (Path(c.folder) / "study.json").is_file()]   # deleted since (MF-12)
+    here = made - len(gone)
+    if not gone:
+        listed = f"{made} stud{'y' if made == 1 else 'ies'}, each listed under the signal study."
+    elif not here:
+        listed = (f"{made} stud{'y was' if made == 1 else 'ies were'} made; {'it has' if made == 1 else 'all have'} "
+                  "since been deleted.")
+    else:
+        listed = (f"{made} studies were made; {len(gone)} {'has' if len(gone) == 1 else 'have'} since been deleted, "
+                  f"{here} {'is' if here == 1 else 'are'} listed under the signal study.")
+    detail = listed + (f" Without a study: {reasons}." if without else "")
     return Outcome(output="promotion", headline=f"Promotion complete: {made} stud{'y' if made == 1 else 'ies'} made",
                    detail=detail, primary=Link(label="Open the signal study and its promoted studies", target=target)
                    if target else None)
 
 
-def promoted(folder: Path) -> tuple[int | None, dict[str, str], str]:
-    """(the studies a promotion made, each candidate or model left without one with why, ""), read from the record its
-    job points to (``preflight.JOB_OUTPUT``, checked by its SHA-256: ``written_output``); (None, {}, why) where that
-    record is not named, has changed, or cannot be read."""
-    from adroit.orchestrator.promote import Promotion
-    kept = _read_json(Path(folder) / JOB_OUTPUT)
-    if not kept or not kept.get("path"):
-        return None, {}, "this run named no record of what it made"
-    same, _ = written_output(folder, kept["path"])
-    if not same:
-        return None, {}, "its record has changed since this run wrote it"
-    try:
-        record = Promotion.model_validate_json(Path(kept["path"]).read_bytes())
-    except (OSError, ValueError) as error:
-        return None, {}, f"its record cannot be read: {type(error).__name__}"
+def _promoted_labels(command: list[str]) -> list[str]:
+    """The candidates a promote command names: the words after its run, up to its first option."""
+    which = []
+    for word in command[2:]:
+        if str(word).startswith("--"):
+            break
+        which.append(str(word))
+    return which
+
+
+def promoted(folder: Path, job: engine.Job | None = None) -> tuple[int | None, dict[str, str], str]:
+    """(the studies a promotion made, each candidate or model left without one with why, ""), or (None, {}, why)
+    (``promotion_record``)."""
+    record, why = promotion_record(folder, job)
+    if record is None:
+        return None, {}, why
     return len(record.children), dict(record.undetermined), ""
+
+
+def promotion_record(folder: Path, job: engine.Job | None = None):
+    """(the studies a promotion made, each candidate or model left without one with why, ""), read from the record its
+    job points to (``preflight.JOB_OUTPUT``); (None, {}, why) where that record is not named, has changed, cannot be
+    read, or is not this job's. MF-11: the pointer is read once; the record's bytes are read once, checked by the
+    digest its publication wrote and decoded from those same bytes; with ``job``, the record must be the one its
+    command names (``runs.promotion_record`` of its run and candidates) and of its run. Returns (the record, "") or
+    (None, why)."""
+    import hashlib
+    from adroit.orchestrator.promote import Promotion
+    from adroit.orchestrator.runs import promotion_record
+    kept = _read_json(Path(folder) / JOB_OUTPUT)
+    if not kept or not kept.get("path") or not kept.get("sha256"):
+        return None, "this run named no record of what it made"
+    path = Path(kept["path"])
+    if job is not None and len(job.command) > 1:
+        parent = Path(job.command[1])
+        if path.resolve() != promotion_record(parent, _promoted_labels(job.command)).resolve():
+            return None, "the record it names is not this promotion's"
+    try:
+        data = path.read_bytes()
+    except OSError as error:
+        return None, f"its record cannot be read: {type(error).__name__}"
+    if hashlib.sha256(data).hexdigest() != kept["sha256"]:
+        return None, "its record has changed since this run wrote it"
+    try:
+        record = Promotion.model_validate_json(data)
+    except ValueError as error:
+        return None, f"its record cannot be read: {type(error).__name__}"
+    if job is not None and len(job.command) > 1 and Path(record.parent).resolve() != Path(job.command[1]).resolve():
+        return None, "the record it names is another run's promotion"
+    return record, ""

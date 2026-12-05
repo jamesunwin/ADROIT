@@ -11,6 +11,7 @@ from nicegui import ui
 
 KINDS = ('track1', 'single_idea', 'signal')
 CENTRAL = 'excluded at the central SHM'     # ``evidence.points.CENTRAL``: a point only the region's centre excludes
+CENTRAL_ALLOWED = ('allowed (halo-sensitive)', 'allowed (halo coverage incomplete)')   # ``evidence.points.CENTRAL_ALLOWED``
 GROUPS = (('excluded', 'Excluded here', 'red'), ('pending', 'Pending here', 'orange'), ('allowed', 'Allowed here', 'green'))
 
 
@@ -53,24 +54,36 @@ def points_panel(root: Path, version) -> None:
                {'name': 'reason', 'label': 'first exclusion or pending reason', 'field': 'reason'},
                {'name': 'halo', 'label': 'halo', 'field': 'halo'},
                {'name': 'open', 'label': '', 'field': 'open'}]
-    with ui.expansion(f'Explain a point ({len(rows)} points)').classes('w-full'):
-        ui.label('Every point of this study, from its saved result: open one to see what was calculated there and '
-                 'what each constraint decided. Nothing is recalculated.').classes('text-sm text-gray-600')
-        with ui.row().classes('items-center gap-3'):
-            search = ui.input('search', placeholder='a point, a kind, a constraint…').classes('w-72')
-            status = ui.select(['all', 'allowed', 'pending', 'excluded', CENTRAL], value='all',
-                               label='status').classes('w-56')
-        plane_chart(workflow, result, found, chosen)
-        table = ui.table(columns=columns, rows=rows, row_key='point', pagination=25).classes('w-full').mark('points')
-        table.add_slot('body-cell-open', '<q-td :props="props"><a :href="props.value">explain</a></q-td>')
+    from adroit.ui.pages import lazy_expansion
 
-        def refilter() -> None:
-            text = (search.value or '').lower()
-            table.rows = [r for r in rows if (status.value == 'all' or r['status'] == status.value)
-                          and (not text or text in ' '.join(map(str, r.values())).lower())]
-            table.update()
-        search.on_value_change(lambda _: refilter())
-        status.on_value_change(lambda _: refilter())
+    def build() -> None:
+        _points_body(workflow, result, found, chosen, rows, columns)
+    # a large study's points are built when opened (OB-01: hundreds of rows and the chart, with the page)
+    lazy_expansion(f'Explain a point ({len(rows)} points)', build, eager=len(rows) <= LAZY_POINTS)
+
+
+LAZY_POINTS = 400
+
+
+def _points_body(workflow, result, found, chosen, rows, columns) -> None:
+    """The points panel's content: the search, the filter, the chart and the table."""
+    ui.label('Every point of this study, from its saved result: open one to see what was calculated there and '
+             'what each constraint decided. Nothing is recalculated.').classes('text-sm text-gray-600')
+    with ui.row().classes('items-center gap-3'):
+        search = ui.input('search', placeholder='a point, a kind, a constraint…').classes('w-72')
+        status = ui.select(['all', 'allowed', *CENTRAL_ALLOWED, 'pending', 'excluded', CENTRAL], value='all',
+                           label='status').classes('w-56')
+    plane_chart(workflow, result, found, chosen)
+    table = ui.table(columns=columns, rows=rows, row_key='point', pagination=25).classes('w-full').mark('points')
+    table.add_slot('body-cell-open', '<q-td :props="props"><a :href="props.value">explain</a></q-td>')
+
+    def refilter() -> None:
+        text = (search.value or '').lower()
+        table.rows = [r for r in rows if (status.value == 'all' or r['status'] == status.value)
+                      and (not text or text in ' '.join(map(str, r.values())).lower())]
+        table.update()
+    search.on_value_change(lambda _: refilter())
+    status.on_value_change(lambda _: refilter())
 
 
 def point_link(chosen: dict, point: str) -> str:
@@ -80,7 +93,7 @@ def point_link(chosen: dict, point: str) -> str:
 
 
 COLOURS = {'allowed': '#2e7d32', 'pending': '#ef6c00', 'excluded': '#c62828', CENTRAL: '#ad1457',
-           'not evaluated': '#9e9e9e'}
+           'not evaluated': '#9e9e9e', CENTRAL_ALLOWED[0]: '#7cb342', CENTRAL_ALLOWED[1]: '#9ccc65'}
 
 
 def chart_options(workflow: str, result, rows) -> dict | None:

@@ -69,3 +69,43 @@ def model(kind: str, m_chi: float, m_med: float, g_chi: float | None = None, g_q
         ],
     }
     return ModelSpec.model_validate(raw)
+
+
+
+# --- the inelastic completion (OB-12, the owner's choice of 2026-12-01) --------------------------------------------
+QUARK_FIELDS = (("QL", "L", 2, 1 / 6), ("uR", "R", 1, 2 / 3), ("dR", "R", 1, -1 / 3))
+
+
+def inelastic_model(m_chi: float, splitting_kev: float, m_med: float = 1000.0, g_chi: float = 1.0, g_q: float = 0.25,
+                    name: str = "") -> ModelSpec:
+    """A pseudo-Dirac χ with a Z′ coupled to baryon number: the typed model of an isoscalar inelastic O1 candidate.
+    A Dirac ψ of mass M with a Majorana mass d/2 (ψψ + h.c.) splits into two Majorana states, m₁ = M − d and
+    m₂ = M + d; its vector current to the Z′ becomes off-diagonal, so χ₁N → χ₂N with δ = 2d. The Z′ couples equally
+    to every quark (the left doublet and both right-handed quarks, vectorially), so c₁ is isoscalar. The field's
+    stated (Dirac) mass M = m_χ + δ/2 and d = δ/2 place m₁ at ``m_chi`` and the splitting at ``splitting_kev``; M is
+    the generic route's mass coordinate (it exceeds m₁ by δ/2, a part in 10⁹ at a TeV). Computed on the generic route
+    (``portals.generic``: its spectrum, coannihilation relic and inelastic scattering, ``generic_dd``)."""
+    delta = splitting_kev * 1e-6
+    # every generation of each, stated (the auditor's OIR-01: uR and dR had defaulted to one, so s, c, b and t had lost
+    # their right-handed coupling, an axial current in place of a vector one)
+    quark_fields = [{"name": f, "role": "standard_model", "spin": 0.5, "chirality": chirality, "generations": 3,
+                     "charges": {"su3": "3", "su2": su2, "hypercharge": y}} for f, chirality, su2, y in QUARK_FIELDS]
+    raw = {
+        "name": name or f"pseudo_dirac_baryonic_zprime_d{splitting_kev:g}keV",
+        "phase": "unbroken",
+        "stability": "Z2: the dark matter is odd, every other field even",
+        "fields": [{"name": "psi", "role": "dark_matter", "spin": 0.5, "dark_parity": -1, "mass_gev": m_chi + delta / 2},
+                   {"name": "Zp", "role": "mediator", "spin": 1.0, "self_conjugate": True, "mass_gev": m_med},
+                   *quark_fields],
+        "couplings": [{"name": "g_chi", "value": g_chi}, {"name": "g_q", "value": g_q},
+                      {"name": "d", "value": delta / 2, "mass_dimension": 1}],
+        "terms": [
+            {"fields": [{"field": "psi"}, {"field": "psi"}], "lorentz": "scalar", "coupling": "-d/2", "plus_hc": True},
+            {"fields": [{"field": "psi", "conjugate": True}, {"field": "psi"}, {"field": "Zp"}], "lorentz": "vector",
+             "coupling": "g_chi"},
+            *[{"fields": [{"field": f, "conjugate": True}, {"field": f}, {"field": "Zp"}], "lorentz": "vector",
+               "coupling": "g_q"} for f, *_ in QUARK_FIELDS]],
+        # Explain a signal fits g_χ (the dark current's coupling), within its perturbative range (``GenericModel._json``)
+        "physical_fit": {"low": 1e-4, "high": 3.5},
+    }
+    return ModelSpec.model_validate(raw)

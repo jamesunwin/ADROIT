@@ -33,9 +33,7 @@ from adroit.core.dm_state import NuclearModel
 # The density matrices the Elastic release (Haxton & McElvain, github.com/Berkeley-Electroweak-Physics/Elastic)
 # publishes for the interaction ADROIT reads for each element (``haxton.INTERACTIONS``), by mass number. An isotope
 # listed here must have its matrix installed; one not listed (¹²⁴Xe, ¹²⁶Xe, ³⁶Ar, ...) takes the shell model by design.
-PUBLISHED: dict[str, tuple[int, ...]] = {
-    "Xe": (128, 129, 130, 131, 132, 134, 136), "I": (127,), "Cs": (133,), "Ge": (70, 72, 73, 74, 76),
-    "F": (19,), "Na": (23,), "Al": (27,), "Si": (28, 29, 30), "C": (12, 13), "Ar": (40,)}
+from adroit.physics.haxton import PUBLISHED  # noqa: E402 - the one list, kept in physics (F1-01)
 
 
 def _readable(path) -> str | None:

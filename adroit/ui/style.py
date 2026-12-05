@@ -17,28 +17,7 @@ from datetime import datetime, timezone
 from nicegui import ui
 
 # One definition per term, for the "?" hints (``term``).
-GLOSSARY = {
-    "Ωh²": "the dark matter's relic density today; the observed value is 0.120 ± 0.001 (Planck 2018)",
-    "thermal contour": "the masses and couplings where freeze-out gives exactly the observed Ωh²",
-    "background-only simulations": "simulated experiments with background only and no signal (\"toys\"); they correct "
-                                   "the significance for the many masses and models tried. More give a more precise "
-                                   "p-value, down to about 1 over their number, and take longer",
-    "null searches": "experiments that saw no excess; a candidate that explains the signal must not be excluded by "
-                     "them",
-    "operator": "a non-relativistic effective interaction (O1, O4, …) between dark matter and nucleons; the library's "
-                "interactions are combinations of them",
-    "splitting": "the mass difference between the dark matter and a heavier partner it scatters into (inelastic "
-                 "scattering), in keV",
-    "profile": "your choice of which experimental results a run uses: the packaged ones, with your reviewed private "
-               "limits added or substituted",
-    "revision": "one saved, immutable version of a model; editing a model saves a new revision and keeps the old one",
-    "route": "what computes a model: a validated library engine, or the generic route from its own Lagrangian",
-    "verdict": "viable, viable pending, excluded, pending, overabundant or underabundant, judged on the thermal "
-               "contour",
-    "record": "a published constraint, transcribed from its paper and verified by a person before it is used",
-    "dossier": "a structured reading of an experiment's paper: each value with its unit, status and source location",
-    "eligibility": "whether a fitted point is also a physical model that survives the other constraints",
-}
+from adroit.core.glossary import GLOSSARY       # noqa: E402 - shared with the reports (OB-09)
 
 NAV_GROUPS = [("", [("Home", "/"), ("Studies", "/studies"), ("Batches", "/batches"), ("Open a bundle", "/bundle")]),
               ("Run", [("Constrain a model", "/new/track1"), ("Signal best fits", "/new/track2"),

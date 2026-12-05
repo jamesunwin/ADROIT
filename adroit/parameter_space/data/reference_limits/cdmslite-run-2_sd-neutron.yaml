@@ -1,10 +1,10 @@
 module: CDMSlite Run 2
 kind: SD-neutron
 confidence_level: 0.95
-computed: '2026-11-13'
+computed: '2026-12-03'
 generated_by: scripts/tabulate_reference_limits.py
-code_commit: 9e6b81c
-fingerprint: fa98bd29137b7eb7e09fdecc10e4511d4d02fa2ec46c0d3483d977ad097349cd
+code_commit: f0caff0f
+fingerprint: 536ce4c69f1b6d82fabe3ca4209ab86f3c5dd455a282748de460573ab2b4d1e0
 method: the module's reference_limits (its own procedure and conventions) at CL 0.95
   at every mass; a cubic spline in (log m, log sigma) between them; one run for the
   grid and one for its midpoints

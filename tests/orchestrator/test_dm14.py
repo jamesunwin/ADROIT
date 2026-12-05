@@ -129,8 +129,8 @@ def test_an_isovector_card_has_no_computable_completion():
 
 
 @pytest.mark.parametrize("candidate,why", [
-    (signal.Candidate(label="O1s@1000,d=300", card_id="O1", isospin="s", mass_gev=1000.0, splitting_kev=300.0),
-     "inelastic (δ = 300 keV)"),
+    (signal.Candidate(label="O1v@1000,d=300", card_id="O1", isospin="v", mass_gev=1000.0, splitting_kev=300.0),
+     "inelastic (δ = 300 keV)"),                # isoscalar is promoted since OB-12 (test_v102_inelastic_promotion)
     (signal.Candidate(label="O1v@10", card_id="O1", isospin="v", mass_gev=10.0), "isovector"),
     (signal.Candidate(label="O1s@10*", card_id="O1", isospin="s", mass_gev=10.0, values={"c1p": 2.0}), "a variant"),
 ])
@@ -216,3 +216,17 @@ def test_promotion_studies_a_model_again_outside_the_earlier_mass_window(tmp_pat
     out = promote.promote(parent, ["O1s@10", "O1s@11", "O1s@1000"], {"span": 4.0})
     assert {label for _, label in built} == {"O1s@10", "O1s@1000"}
     assert "whose mass window holds 11 GeV" in out.undetermined["O1s@11"]
+
+
+
+def test_an_inelastic_refusal_says_why_the_inelastic_model_cannot_stand_in():
+    """OB-12 (2026-11-30): the library's inelastic dark photon couples to protons only, so it reproduces neither an
+    isoscalar nor an isovector candidate; the refusal says so, and names the manual route (SM-01 made it real)."""
+    from adroit.parameter_space.library import entry
+    e = entry("inelastic_dark_photon")
+    [c] = e.model_class.interaction(e.point).coefficients
+    assert c.proton != 0 and abs(c.neutron) < 1e-12 * abs(c.proton)              # protons only
+    why = promote.completion_refusal(signal.Candidate(label="O1v@1000,d=350", card_id="O1", isospin="v",
+                                                      mass_gev=1000.0, splitting_kev=350.0))
+    assert "the inelastic dark photon couples to protons only" in why and "isovector couplings" in why
+    assert "Δ = δ/m_χ₁ (3.5e-07 at 1000 GeV)" in why

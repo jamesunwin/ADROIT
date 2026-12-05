@@ -1,5 +1,5 @@
 """Saved inputs and explicit review, through the same public reanalysis service."""
-from urllib.parse import urlencode
+from urllib.parse import urlencode, quote
 from pathlib import Path
 from typing import Any, Callable
 import yaml
@@ -29,6 +29,12 @@ def page(root:Path,source:str='',reference:str='',target:str='',model_index:int=
     _review_and_run(root,service,reference,draft,edited_request)
 
 
+# what each run does, named on the button that starts it (OT-02: the start had been hard to find)
+ACTIONS={'':'as the original was run','track1':'to constrain this model','signal':'to fit signals with it',
+         'single_idea':'to explain a signal with it'}
+RUNS={'track1':'Constrain this model','signal':'Fit signals with this model','single_idea':'Explain a signal with this model'}
+
+
 def _reopen_form(root:Path,service:Reanalysis,source:str,target:str,model_index:int,sha256:str='',
                  evidence:str='')->None:
     """The choice of saved inputs to reopen, and how to run them; ``sha256``, the version of ``source`` its study page
@@ -43,10 +49,10 @@ def _reopen_form(root:Path,service:Reanalysis,source:str,target:str,model_index:
         pick.on_value_change(lambda e: setattr(source_field,'value',e.value or ''))
     source_field=hint(ui.input('Saved study/result, catalog model or confirmed anomaly',value=source).classes('w-full'),
                       'filled in by the choice above, or paste a result path, a catalog: reference or an anomaly: one')
-    choice=ui.select({'':'the same kind as the original','track1':'Constrain a model','signal':'Signal best fits'},
-                     value=target,label='Run it as')
     index=hint(ui.number('Saved physical model index',value=model_index,min=0),
                'for a study with several models: which one (0 is the first)')
+    choice=ui.select({'':'the same kind as the original','track1':'Constrain a model','signal':'Signal best fits'},
+                     value=target,label='Run it as')
     if sha256 and source:
         ui.label(f'From the version of this study its page showed (result SHA-256 {sha256[:12]}…); if it has changed '
                  'since, nothing is drafted.').classes('text-xs text-gray-600').mark('reanalysis_version')
@@ -60,7 +66,19 @@ def _reopen_form(root:Path,service:Reanalysis,source:str,target:str,model_index:
             ui.navigate.to('/reanalyse?'+urlencode({'reference':draft.reference}))
         except (ValueError,OSError,KeyError,RuntimeError) as error:
             ui.notify(str(error))
-    ui.button('Reopen saved inputs',on_click=reopen).props('color=primary')
+    # the page's primary action, directly under the choices, named for what it does, and disabled with its reason
+    # until there is something to reopen (OT-02)
+    button=ui.button('',on_click=reopen).props('color=primary').mark('reopen_primary')
+    why=ui.label('').classes('text-xs text-gray-600').mark('reopen_why')
+
+    def follow(_=None)->None:
+        button.text='Reopen saved inputs '+ACTIONS.get(choice.value or '',ACTIONS[''])
+        ready=bool((source_field.value or '').strip())
+        button.set_enabled(ready)
+        why.text='' if ready else 'Choose a saved study or model above (or paste one) to reopen it.'
+    source_field.on_value_change(follow)
+    choice.on_value_change(follow)
+    follow()
 
 
 def _model_choice(service:Reanalysis,reference:str,draft)->None:
@@ -175,11 +193,15 @@ def _review_and_run(root:Path,service:Reanalysis,reference:str,draft,edited_requ
             folder=forms.new_folder(output_root,'reanalysis',draft.workflow)
             command=['reanalyse','run',reference,'--expected-hash',reviewed['review_sha256'],'--by',reviewer.value,'--confirmed','--out',str(folder)]
             job=engine.launch(command,folder,'Reanalysis '+draft.workflow)
-            submission.go('/live?path='+rel(root,job.folder))
+            submission.go('/live?path='+quote(rel(root,job.folder),safe='/'))
         except (ValueError,OSError,KeyError,TypeError) as error:
             ui.notify(str(error))
-    ui.button('Save changes / review this draft',on_click=review)
-    ui.button('Run fresh reviewed child analysis',on_click=submission.once(start))
+    ui.label('To run: review this draft, enter your name and confirm, then press the run button.') \
+        .classes('text-sm text-gray-700').mark('run_steps')
+    with ui.row().classes('items-center gap-3'):
+        ui.button('Save changes / review this draft',on_click=review).props('outline')
+        ui.button('Run fresh reviewed child analysis: '+RUNS.get(draft.workflow,draft.workflow),      # primary (OT-02)
+                  on_click=submission.once(start)).props('color=primary').mark('run_primary')
 
 
 def _sources(root: Path) -> dict[str, str]:

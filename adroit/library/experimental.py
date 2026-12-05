@@ -26,13 +26,17 @@ class ExperimentalCatalog:
         self.root=Path(folder or get_settings().experimental_library_dir).absolute()
 
     def path(self,relative: str) -> Path:
-        """Refuse redirected library paths, including symlinked ancestors."""
+        """Refuse redirected library paths: a symlink at the path or at any folder between it and the library's root.
+        The root and the folders above it are the researcher's choice (OT-07: on macOS /var and /tmp are symlinks, and
+        a library under either had been refused on every path)."""
         if Path(relative).is_absolute() or '..' in Path(relative).parts:
             raise ValueError('invalid private catalog path')
         path=self.root/relative
         if self.root not in path.parents:
             raise ValueError('invalid private catalog path')
         for parent in (path,*path.parents):
+            if parent==self.root:
+                break
             if parent.is_symlink():
                 raise ValueError('private catalog paths must not be symlinks')
         return path
@@ -72,6 +76,19 @@ class ExperimentalCatalog:
         with path.open('rb') as stream:
             data=stream.read(25_000_001)
         return self.asset_bytes(path.name,data,role)
+
+    def asset_image(self,asset: ExperimentalAsset):
+        """An image asset's stored bytes, read once and checked (size and SHA-256), to be sent as they are (PR-06)."""
+        from adroit.core.images import ImageBytes
+        if asset.suffix not in SUFFIXES:
+            raise ValueError('unsupported stored asset suffix')
+        path=self.path(f'assets/{asset.sha256}{asset.suffix}')
+        data=path.read_bytes() if path.is_file() else b''
+        if not path.is_file() or len(data)!=asset.size_bytes:
+            raise ValueError('experimental source missing or size changed')
+        if hashlib.sha256(data).hexdigest()!=asset.sha256:
+            raise ValueError('experimental source integrity mismatch')
+        return ImageBytes(data,asset.suffix,asset.sha256)
 
     def asset_path(self,asset: ExperimentalAsset) -> Path:
         """Check exact stored bytes before using an original or derived artifact."""

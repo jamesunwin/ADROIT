@@ -58,6 +58,7 @@ COMPARISONS: dict[str, tuple[str, ...]] = {
     # the invisible decay's record also gives LHCb's B → K a (a → μμ) comparison its form factors (searches._lhcb_mumu)
     "flavour-b-to-k-invisible": ("flavour (B → K a)", "flavour (B → K a, a → μμ)"),
     "lhcb-1612.07818-b-to-k-mumu": ("flavour (B → K a, a → μμ)",),
+    "dwarf-dispersions-2019": ("gamma rays (Fermi-LAT dwarfs)",),      # each dwarf's speed (OR-01, 1.0.2)
     "li-2412.04572-bsgamma": ("B → X_s γ (charged Higgs)",),
     "dmwg-1810.09420-bsmumu": ("B_s → μμ (2HDM)",),
     # the N_eff records: either name, conservatively both

@@ -168,8 +168,12 @@ def record(folder: Path, kind: str, title: str, inputs: dict | None = None, step
     ``claim``: its writer's publication of the folder, held already (DE-02)."""
     from adroit.orchestrator.preflight import job_attempt
     folder = Path(folder).resolve()
+    from adroit.core.durable import INCOMPLETE
+    from adroit.evidence.build import MARK
+    # a publication's own markers are not its outputs (OB-07: PUBLICATION_INCOMPLETE.txt had been listed, then removed)
+    markers = (MARK, INCOMPLETE)
     outputs = sorted(str(p.relative_to(folder)) for p in folder.iterdir()
-                     if p.is_file() and p.name not in (FILE, LOCK))
+                     if p.is_file() and p.name not in (FILE, LOCK) and not p.name.endswith(markers))
     children = load(folder).children if (folder / FILE).exists() else []
     study = Study(kind=kind, title=title, folder=str(folder), inputs=inputs or {}, steps=steps or [],
                   cost_usd=cost_usd, outputs=outputs, parent=str(Path(parent).resolve()) if parent else "",

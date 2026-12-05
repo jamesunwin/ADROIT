@@ -16,6 +16,8 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 
+import yaml
+
 from adroit.core.state import StrictModel
 from adroit.orchestrator.runs import slug, unique_folder
 
@@ -52,6 +54,25 @@ def approvable(model) -> bool:
 def approved(models: list, ticks: dict[str, bool]) -> list:
     """The ticked models that may be approved, by name."""
     return [m for m in models if ticks.get(m.spec.name) and approvable(m)]
+
+
+def study_title(name: str, model: str = "", fallback: str = "") -> str:
+    """A run's title from its form (OT-14): the study name typed, else the model's name (a catalog reference's, without
+    its revision; a typed model's ``name``; a YAML file's stem), else ``fallback``; never the fixed word a form had used
+    ("idea", "model")."""
+    if name.strip():
+        return name.strip()
+    model = (model or "").strip()
+    if model.startswith("catalog:"):
+        return model.removeprefix("catalog:").split("@")[0] or fallback
+    if "\n" in model or ":" in model.split("/")[-1]:                # the model typed in, not a path
+        try:
+            data = yaml.safe_load(model)
+        except yaml.YAMLError:
+            data = None
+        found = data.get("name") if isinstance(data, dict) else None
+        return str(found).strip() if isinstance(found, str) and found.strip() else fallback
+    return Path(model).stem if model else fallback
 
 
 def new_folder(runs_dir: Path, kind: str, title: str) -> Path:
@@ -96,7 +117,8 @@ def track1_command(model: Path, out: Path, x: str = "", y: str = "",
                    literature: bool = False, parent: Path | None = None, coverage_depth: int = 0,
                    coverage_budget: int = 250, coverage_strategy: str = "uniform", coverage_exploration: int = 1,
                    approved_model_hash: str = "", mediator_ratio: float = 0., reviewed_scan_hash: str = "",private_limits: list[str] | None=None,
-                   profile:str|None=None, halo: str = "", halo_family: str = "", discovery: str = "") -> list[str]:
+                   profile:str|None=None, halo: str = "", halo_family: str = "", discovery: str = "",
+                   tie: str = "", name: str = "") -> list[str]:
     """Track 1 on a typed model (a YAML file), with its axes, coverage and reviewed hashes; ``halo``: preset,
     published or benchmark (empty: the setting), ``halo_family`` the benchmark's family (``halo_flags``);
     ``discovery`` a frozen constraint-survey assessment (``discovery:SESSION@HASH``) pinned to the run."""
@@ -106,7 +128,8 @@ def track1_command(model: Path, out: Path, x: str = "", y: str = "",
             + _opt("--reviewed-scan-hash",reviewed_scan_hash)
             + _coverage_options(coverage_depth, coverage_budget, coverage_strategy, coverage_exploration)
             + [arg for ref in private_limits or [] for arg in ('--private-limit',ref)]+_opt('--profile',profile)
-            + halo_flags("track1", halo, halo_family) + _opt("--discovery", discovery))
+            + halo_flags("track1", halo, halo_family) + _opt("--discovery", discovery) + _opt("--tie", tie)
+            + _opt("--name", name.strip()))
 
 
 # the halo treatments offered with Track 1 and Explain a signal (``--halo``), and with Track 2 (``adroit signal``)
@@ -162,8 +185,9 @@ def halo_preview(track: str, halo: str = "", family: str = ""):
         return None, str(error)
 
 
-def review_scan(model_text: str, x: str = "", y: str = "", mediator_ratio: float = 0., n: int = 20):
-    """The same canonical model, engine mapping and axis validation used by execution."""
+def review_scan(model_text: str, x: str = "", y: str = "", mediator_ratio: float = 0., n: int = 20, tie: str = ""):
+    """The same canonical model, engine mapping and axis validation used by execution; ``tie``: the generic route's
+    m_med coordinate, as chosen (OT-01)."""
     import yaml
     from adroit.orchestrator.model_approval import read_model
     from adroit.parameter_space.classify import classify
@@ -178,7 +202,7 @@ def review_scan(model_text: str, x: str = "", y: str = "", mediator_ratio: float
         return Axis(parameter=parts[0],low=float(parts[1]),high=float(parts[2]),
                     log=parts[3]!='lin' if len(parts)>3 else True,n=int(parts[4]) if len(parts)>4 else n)
     spec=read_model(yaml.safe_load(model_text))
-    cls,point,notes=classify(spec)
+    cls,point,notes=classify(spec,tie=tie)
     ax,ay=axis(x),axis(y)
     setup=preview(cls,point,ax,ay,mediator_ratio or None,notes=notes,n=n,coupling_relations=model_relations(spec,"",ax,ay))
     token=setup_identity(spec,cls,point,setup)
@@ -220,7 +244,8 @@ def signal_command(experiment: str, out: Path, nulls: list[str] | None = None, t
                    unverified: bool = False,required_styles: list[str]|None=None,preferred_styles:list[str]|None=None,
                    splittings:str='0',profile:str|None=None,track1_results:list[str]|None=None,
                    eligibility_budget:int=32,eligibility:bool=True, halo: str = "", halo_family: str = "",
-                   agent: bool = False, agent_rounds: int = 3, agent_model: str = "", budget: float = 0.0) -> list[str]:
+                   agent: bool = False, agent_rounds: int = 3, agent_model: str = "", budget: float = 0.0,
+                   name: str = "") -> list[str]:
     """Path 2 on a search with events, with the null experiments, the toys, the user's models, the model-property
     requirements and preferences and the halo choice (``halo_flags``: empty, each search's published halo); with
     ``agent``, the agent-led search after it, paid within ``budget``."""
@@ -248,17 +273,19 @@ def signal_command(experiment: str, out: Path, nulls: list[str] | None = None, t
         command += ["--agent", "--agent-rounds", str(int(agent_rounds)), "--budget", f"{budget:g}"]
         command += ["--agent-model", agent_model] if agent_model else []
     return (command + _opt("--masses", masses) + (["--with-library"] if with_library else [])
-            + (["--unverified"] if unverified else []) + halo_flags("track2", halo, halo_family))
+            + (["--unverified"] if unverified else []) + halo_flags("track2", halo, halo_family)
+            + _opt("--name", name.strip()))
 
 
 def single_idea_command(model: Path, experiment: str, out: Path, masses: str = "5:1000:16", toys: int = 20_000,
                         grid: int = 20, literature: bool = False, unverified: bool = False,
-                        parent: Path | None = None, advanced: dict | None = None) -> list[str]:
+                        parent: Path | None = None, advanced: dict | None = None, name: str = "") -> list[str]:
     """The single-idea study of one model (a YAML file) against one search with events; ``advanced`` holds the
     command line's further options (``ADVANCED``), each left out when absent or at its default."""
     return (["single-idea", str(model), "--experiment", experiment, "--masses", masses, "--toys", str(toys),
              "--grid", str(grid), "--out", str(out)] + (["--literature"] if literature else [])
-            + (["--unverified"] if unverified else []) + _opt("--parent", parent) + advanced_options(advanced or {}))
+            + (["--unverified"] if unverified else []) + _opt("--parent", parent) + advanced_options(advanced or {})
+            + _opt("--name", name.strip()))
 
 
 # single-idea's further options: name → (flag, default); a default is never written

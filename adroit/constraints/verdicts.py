@@ -31,7 +31,7 @@ import math
 import numpy as np
 from matplotlib.path import Path as Polygon
 
-from adroit.constraints.speeds import DWARF_SPEED, sun_speed   # one definition with Track 1's scan (AL3-33)
+from adroit.constraints.speeds import DWARF_SPEED, sun_speed  # noqa: F401  one definition with the scan (AL3-33)
 from adroit.constraints import annihilation, capture, database, eos_reads, spin1
 from adroit.constraints.spin1 import Spin1Model
 from adroit.constraints.relic import RelicUnresolved
@@ -328,7 +328,12 @@ def indirect(candidate: Candidate, record: ConstraintRecord) -> ConstraintVerdic
         return _needs(record, candidate, "its comparison (a γ-ray line or antiproton record), which Track 1's searches "
                                          "make; this verdict covers the dwarf-galaxy records only")
     m = candidate.particle.mass_gev
-    channels = annihilation.sigma_v_today(candidate.completion, m, DWARF_SPEED)
+    # the 2015 limit's and the 2024 recast's own dwarfs' speeds once their record is verified, else the convention
+    # (OR-01; Path 2 admits no unverified record here)
+    from adroit.constraints.speeds import dwarf_channels
+    stacked, recast, approximation = dwarf_channels(lambda v: annihilation.sigma_v_today(candidate.completion, m, v),
+                                                    False)
+    channels = recast if record.id == RECORD else stacked
     from adroit.constraints.indirect import FERMI_CHANNELS, pure_ratio, spectral_comparison
     if record.id == RECORD:
         # Preserve the verified 2015 comparison and avoid combining overlapping data.
@@ -341,7 +346,8 @@ def indirect(candidate: Candidate, record: ConstraintRecord) -> ConstraintVerdic
         return ConstraintVerdict(constraint_id=record.id, interaction_id=candidate.label,
             applicability=Applicability.applies_with_assumptions, excluded=result.ratio > 1.,
             confidence_level=.95, assumptions=[*record.assumptions, *result.limit.assumptions],
-            note="; ".join(filter(None, [f"spectral ⟨σv⟩/profiled upper limit = {result.ratio:.3g}", _unverified(record)])))
+            note="; ".join(filter(None, [f"spectral ⟨σv⟩/profiled upper limit = {result.ratio:.3g}", approximation,
+                                         _unverified(record)])))
     limits = database.data(record.id)["limits"]
     ratio = pure_ratio(channels, m, {k: v["limit_cm3_s"] for k, v in limits.items()}, FERMI_CHANNELS, False)
     if ratio is None:
@@ -350,7 +356,8 @@ def indirect(candidate: Candidate, record: ConstraintRecord) -> ConstraintVerdic
     return ConstraintVerdict(constraint_id=record.id, interaction_id=candidate.label,
                              applicability=Applicability.applies_with_assumptions, excluded=ratio > 1.0,
                              assumptions=assumptions,
-                             note="; ".join(filter(None, [f"pure-channel ⟨σv⟩/limit = {ratio:.2g}", _unverified(record)])))
+                             note="; ".join(filter(None, [f"pure-channel ⟨σv⟩/limit = {ratio:.2g}", approximation,
+                                                          _unverified(record)])))
 
 
 def verdict(candidate: Candidate, record: ConstraintRecord, halo: HaloModel | None = None,

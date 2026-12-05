@@ -404,6 +404,19 @@ def central_exclusion(point) -> str:
     return experimental_words(from_crossing(point))
 
 
+def central_allowance(point) -> str:
+    """A point the region leaves pending only for its halo, which its comparisons allowed at the region's centre, in
+    words that lead with that reading: "allowed (halo-sensitive)" or "allowed (halo coverage incomplete)"
+    (``assessment.allowed_words``; OT-09), else "". Pending for anything else at the centre, it stays pending."""
+    from adroit.parameter_space.assessment import REGION, allowed_words, from_crossing
+    if getattr(point, "status", "") != "pending" or getattr(point, "halo", "") not in REGION \
+            or getattr(point, "nominal_status", "") != "viable":
+        return ""
+    if any(not p.startswith("halo: ") for p in getattr(point, "pending", []) or []):
+        return ""                              # pending for something else besides its halo
+    return allowed_words(from_crossing(point))
+
+
 def status_words(point) -> str:
     """A point's stored status, with the status its computed constraints gave where its certificate's gate changed it
     ("pending (computed: excluded)"); "excluded by <constraints>" where only its thermal claim is open
@@ -414,6 +427,8 @@ def status_words(point) -> str:
         a = from_crossing(point)          # its words carry an open record's qualification, where one is open
         return experimental_words(a) if a.experimental.qualifications else f"excluded by {', '.join(by)}"
     if words := central_exclusion(point):
+        return words
+    if words := central_allowance(point):      # the reference reading first, the halo qualifying it (OT-09)
         return words
     c = getattr(point, "certificate", None)
     if c is not None and c.computed_status and c.computed_status != point.status:

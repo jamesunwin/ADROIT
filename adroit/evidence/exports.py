@@ -25,8 +25,11 @@ kind             grid sample, thermal root, theory-band point, thermal root only
                  point, thermal point with the upper (lower) table, fitted candidate
 m_chi, m_med     masses in GeV; g_chi, g_q, g_l couplings (dimensionless); empty where the point has none
 status           the point's status in the saved result: allowed, pending, excluded
-observable       omega_h2, direct_detection_prediction, or a constraint's name
-value            omega_h2: Ωh²; direct_detection_prediction: σ in cm²; a constraint: prediction / limit
+observable       omega_h2, direct_detection_prediction, signal_fit, or a constraint's name
+value            omega_h2: Ωh²; direct_detection_prediction: σ in cm²; a constraint: prediction / limit;
+                 signal_fit (Explain a signal's fitted masses and thermal points): √q0 of the bounded physical fit, or
+                 the NR reference local Z, with the fit's state, fitted coupling and fixed-mass 68% interval in
+                 reasons; every fit is listed, below the criterion too
 units            the value's units
 calculation      computed, or why there is no value (unresolved, missing_input, unavailable_backend, not_calculated)
 excluded         the comparison's own result at the point: true, false, or empty (undecided); for a point its
@@ -77,6 +80,9 @@ def needed(token, kind: str):
     return Token(token.path, **{part: getattr(token, part) for part in NEEDS[kind]})
 
 
+FITTED_GROUPS = ('fitted', 'thermal', 'upper-thermal', 'lower-thermal')      # Explain a signal's fits (OT-12)
+
+
 def table(where) -> list[dict]:
     """The rows of ``points.csv`` (see ``README``): each point's own saved evaluation (S18-09: never joined by
     coordinates to another evaluation at the same point), its status with the run's discovery requirements (S18-03),
@@ -108,6 +114,9 @@ def table(where) -> list[dict]:
                         'construction': o.construction, 'sources': '; '.join(o.source_ids),
                         'review': review_label(o.review, o.source_ids, envelope.context),
                         'reasons': '; '.join(reasons)})
+        if workflow == 'single_idea' and row.point_id.split(':')[0] in FITTED_GROUPS:
+            from adroit.orchestrator.single_idea import fit_observation      # every fit kept, whatever its √q0 (OT-12)
+            out.append({**base, **fit_observation(saved)})
         if workflow != 'signal' and evaluation is not None:
             track1 = result.track1 if row.point_id.startswith('plane-') else result
             found = [p for p in decision(saved, evaluation, scan, discovery_of(track1))[1] if p.startswith('discovery:')]

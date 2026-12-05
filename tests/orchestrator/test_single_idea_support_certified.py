@@ -32,10 +32,21 @@ def _with_discovery(coverage: DiscoveryCoverage):
     return patch.object(si, "_discovery", lambda *a: (coverage, lambda points: cd.qualify_points(points, coverage, [])))
 
 
+def test_a_discovery_requirement_at_the_nominal_point_keeps_the_headline_pending(tmp_path, monkeypatch):
+    """R8-05 (1.0.2): the nominal case of the test below, apart from the band's, run with no table installed."""
+    from adroit.constraints import relic
+    monkeypatch.setattr(relic, "eos_folder", lambda: None)
+    with _with_discovery(_coverage(19.9, 20.1)):
+        result = fixture._study(tmp_path, excluded_above=100)
+    (thermal,) = result.thermal
+    assert thermal.status == "pending" and not thermal.certificate.decided
+    assert result.level == "viable_pending", (result.level, result.summary)
+    assert any("a missing comparison" in r for r in result.thermal_pending), result.thermal_pending
+
+
 @pytest.mark.eos_band
 @pytest.mark.needs("eos")
-@pytest.mark.parametrize("low, high, where", [(19.9, 20.1, "the nominal point"), (20.7, 20.9, "the upper table's"),
-                                              (19.1, 19.3, "the lower table's")])
+@pytest.mark.parametrize("low, high, where", [(20.7, 20.9, "the upper table's"), (19.1, 19.3, "the lower table's")])
 def test_a_discovery_requirement_at_any_supporting_point_keeps_the_headline_pending(tmp_path, low, high, where):
     """CO-02: the nominal point at 20 GeV, the upper table's at 20.83, the lower's at 19.23, all viable and fitting.
     A requirement covering any one of them leaves the nominal claim uncertified and the headline viable pending, as

@@ -302,3 +302,29 @@ def test_with_the_tables_the_coverage_diagnostics_roots_are_judged_across_the_ba
     assert contour and all(c.status == 'viable' for c in contour) and cuts.level == 'viable'
     assert all(any(f.startswith("the equation of state's band: viable also") for f in c.flags) for c in contour)
     assert len(calls) == 2 * 2 * len(contour)                     # both tables, cuts and combined
+
+
+@pytest.mark.eos_band
+@pytest.mark.parametrize('scanned, resumed', [(2, 1), (1, 2), (2, 2)])
+def test_a_run_resumed_with_another_worker_count_keeps_its_scan_and_coverage(design, monkeypatch, scanned, resumed):
+    """R8-01 (1.0.2): a run interrupted after its scan, resumed with ADROIT_SCAN_WORKERS changed, had its cached scan
+    (the old count in its request) refused against the coverage computed with the new one, and the saved coverage kept
+    it refused at the old count too. The worker count is left out of the comparison; every physical input is not."""
+    from adroit.parameter_space.coverage import CoverageSettings, diagnose
+    from adroit.parameter_space.likelihood import LikelihoodSettings
+    DESIGN['omega'] = lambda t, g: 0.115 + 0.08 * (g - 1) ** 2
+    design['between'] = (5.0, 6.0)
+    monkeypatch.setattr(relic, 'eos_folder', lambda: None)
+    plane = _plane([0.5, 1.5])
+    scan = plane.model_copy(update={"request": plane.request.model_copy(update={"workers": scanned})})
+    coverage = diagnose(plane.request.model_copy(update={"workers": resumed}), CoverageSettings(max_evaluations=250))
+    baseline = diagnose(scan.request, CoverageSettings(max_evaluations=250))
+    first = v.verdict_pair(scan, likelihood=LikelihoodSettings(), coverage=coverage)
+    again = v.verdict_pair(scan, likelihood=LikelihoodSettings(), coverage=coverage)       # resumed once more
+    expected = v.verdict_pair(scan, likelihood=LikelihoodSettings(), coverage=baseline)
+    assert [c.level for c in first] == [c.level for c in again] == [c.level for c in expected]
+    assert len(first[0].crossings) == len(expected[0].crossings)
+    moved = coverage.model_copy(update={"request": coverage.request.model_copy(update={
+        "x": coverage.request.x.model_copy(update={"high": coverage.request.x.high * 2})})})
+    with pytest.raises(ValueError, match="differs from this scan's physical inputs"):     # a physical input still is
+        v.verdict_pair(scan, likelihood=LikelihoodSettings(), coverage=moved)

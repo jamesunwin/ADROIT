@@ -24,7 +24,9 @@ published tables where the density matrices coincide.
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import subprocess
 from functools import lru_cache
 from pathlib import Path
@@ -64,6 +66,18 @@ def _paths() -> tuple[Path, Path, Path]:
     return elastic, mu2e / "python" / "mu2e.py", python
 
 
+# the isotopes for which the release publishes a revised density matrix (Haxton & McElvain's Elastic folder); another
+# isotope takes the shell model under haxton_2022, by design and recorded (F1-01)
+PUBLISHED: dict[str, tuple[int, ...]] = {
+    "Xe": (128, 129, 130, 131, 132, 134, 136), "I": (127,), "Cs": (133,), "Ge": (70, 72, 73, 74, 76),
+    "F": (19,), "Na": (23,), "Al": (27,), "Si": (28, 29, 30), "C": (12, 13), "Ar": (40,)}
+
+
+def published(isotope: Isotope) -> bool:
+    """Whether the release publishes a revised density matrix for ``isotope``."""
+    return isotope.mass_number in PUBLISHED.get(isotope.element, ())
+
+
 def density_matrix_file(isotope: Isotope) -> Path | None:
     """The isotope's density-matrix file in the Elastic folder, if there is one."""
     try:
@@ -86,8 +100,110 @@ def _cache(isotope: Isotope, interaction: str) -> Path:
     return folder / f"haxton_{isotope.name}_{interaction}.json"
 
 
+# --- what a cached response is of, and what it must hold (the external-drivers audit, 2026-11-30) ----------------------
+FORMAT = 2               # the cache's layout: {"identity": …, "responses": {…}}; a file of another layout is computed again
+TIMEOUT_S = float(os.environ.get("ADROIT_HAXTON_TIMEOUT_S", "1800"))     # one isotope's responses (ED-05)
+
+
+def _density_file(elastic: Path, isotope: Isotope, interaction: str) -> Path | None:
+    for name in (interaction, interaction.lower(), interaction.upper()):
+        path = elastic / f"{isotope.element}{isotope.mass_number}_{name}.txt"
+        if path.is_file():
+            return path
+    return None
+
+
+def _signature(paths: tuple[Path, ...]) -> tuple:
+    """Each input file's path, size and modification time: what a change of its bytes changes."""
+    out = []
+    for path in paths:
+        try:
+            stat = path.stat()
+            out.append((str(path), stat.st_size, stat.st_mtime_ns))
+        except OSError:
+            out.append((str(path), -1, -1))
+    return tuple(out)
+
+
+@lru_cache(maxsize=256)
+def _digest(signature: tuple) -> str:
+    """The inputs' identity for their ``_signature``: their bytes, with the grid and the cache's layout."""
+    h = hashlib.sha256(json.dumps({"format": FORMAT, "y": Y_GRID.tolist()}).encode())
+    for name, size, _ in signature:
+        h.update(name.rsplit("/", 1)[-1].encode() + b"\0")
+        h.update(Path(name).read_bytes() if size >= 0 else b"<missing>")
+        h.update(b"\0")
+    return h.hexdigest()
+
+
+def input_identity(isotope: Isotope, interaction: str | None = None) -> str:
+    """What an isotope's responses are computed from (ED-02: the cache had been kept by its existence alone, and a
+    changed density matrix, script or driver left the old responses in use, on disk and in memory): the density
+    matrix's bytes, the Mu2e scripts' and data's, the driver's, the grid and the layout. Read by size and modification
+    time first, so that unchanged inputs are not read again."""
+    interaction = interaction or INTERACTIONS[isotope.element]
+    elastic, script, _ = _paths()
+    density = _density_file(elastic, isotope, interaction)
+    if density is None:
+        raise ResponsesUnavailable(f"no {interaction} density matrix for {isotope.name} in {elastic}")
+    folder = script.parent
+    scripts = sorted(p for p in folder.iterdir() if p.is_file() and p.suffix in (".py", ".yaml", ".yml"))
+    return _digest(_signature((density, DRIVER, *scripts)))
+
+
+OPERATORS = {left for pair in PAIRS.values() for left in pair}      # the operators a response may name
+
+
+def checked(responses: dict, isotope: Isotope) -> dict[str, np.ndarray]:
+    """The responses as arrays, refused unless whole (ED-03: an empty set had become zero scattering): at least one
+    response, each keyed "operator|J|τ" with a known operator, isospin 0 or 1, and a finite array on ``Y_GRID``, and
+    the coherent response's isoscalar part (M, J = 0, τ = 0), which every nucleus has, and its isovector part (τ = 1),
+    proportional to Z − N at zero momentum, wherever N ≠ Z; only a nucleus of equal protons and neutrons (C12, Si28: an
+    isospin-0 ground state) may lack it (the auditor's OI-03: it had been waived for every nucleus, and a missing isovector
+    response read as zero for F19 and Xe132). A component that is present and zero is kept: only what is missing or
+    not a number is refused."""
+    if not isinstance(responses, dict) or not responses:
+        raise ResponsesUnavailable(f"the nuclear responses of {isotope.name} are empty: missing, not zero")
+    out = {}
+    for key, values in responses.items():
+        parts = str(key).split("|")
+        if len(parts) != 3 or parts[0] not in OPERATORS or parts[2] not in ("0", "1") or not parts[1].isdigit():
+            raise ResponsesUnavailable(f"the nuclear responses of {isotope.name} name an unknown response {key!r}")
+        array = np.asarray(values, dtype=float)
+        if array.shape != Y_GRID.shape or not np.all(np.isfinite(array)):
+            raise ResponsesUnavailable(f"the nuclear response {key} of {isotope.name} is not {Y_GRID.size} finite "
+                                       "values")
+        out[key] = array
+    neutrons = isotope.mass_number - isotope.atomic_number
+    required = ["M|0|0"] + (["M|0|1"] if neutrons != isotope.atomic_number else [])
+    missing = [k for k in required if k not in out]
+    if missing:
+        raise ResponsesUnavailable(f"the nuclear responses of {isotope.name} lack the coherent response "
+                                   f"{', '.join(missing)}")
+    return out
+
+
+
+def _stored(cache: Path, identity: str, isotope: Isotope) -> dict[str, np.ndarray] | None:
+    """The cached responses, where they are of these inputs and whole; None where there are none, or they are of
+    other inputs, another layout or not whole (then computed again)."""
+    try:
+        data = json.loads(cache.read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or data.get("identity") != identity:
+        return None
+    try:
+        return checked(data.get("responses"), isotope)
+    except ResponsesUnavailable:
+        return None
+
+
 def form_factors(isotope: Isotope, interaction: str | None = None) -> dict[str, np.ndarray]:
-    """F_k(J; τ) on ``Y_GRID``, keyed "operator|J|τ", computed once and cached.
+    """F_k(J; τ) on ``Y_GRID``, keyed "operator|J|τ", computed once and cached with the identity of the inputs it was
+    computed from (``input_identity``): a cache of other inputs is computed again (ED-02), what is computed or read is
+    refused unless whole (``checked``, ED-03), and a computation that does not finish within ``TIMEOUT_S`` is refused,
+    nothing cached (ED-05).
 
     Args:
         isotope: the nucleus.
@@ -96,21 +212,46 @@ def form_factors(isotope: Isotope, interaction: str | None = None) -> dict[str, 
     """
     interaction = interaction or INTERACTIONS[isotope.element]
     cache = _cache(isotope, interaction)
-    if not cache.is_file():
-        elastic, script, python = _paths()
-        request = {"mu2e": str(script), "elastic": str(elastic), "y": Y_GRID.tolist(),
-                   "isotopes": [{"symbol": isotope.element, "A": isotope.mass_number,
-                                 "Z": isotope.atomic_number, "J": isotope.spin,
-                                 "interaction": interaction}]}
+    identity = input_identity(isotope, interaction)
+    found = _stored(cache, identity, isotope)
+    if found is not None:
+        return found
+    elastic, script, python = _paths()
+    request = {"mu2e": str(script), "elastic": str(elastic), "y": Y_GRID.tolist(),
+               "isotopes": [{"symbol": isotope.element, "A": isotope.mass_number,
+                             "Z": isotope.atomic_number, "J": isotope.spin,
+                             "interaction": interaction}]}
+    try:
         done = subprocess.run([str(python), str(DRIVER)], input=json.dumps(request),
-                              capture_output=True, text=True, check=True)
-        cache.write_text(json.dumps(json.loads(done.stdout)[isotope.name]))
-    return {k: np.array(v) for k, v in json.loads(cache.read_text()).items()}
+                              capture_output=True, text=True, check=True, timeout=TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        raise ResponsesUnavailable(f"the nuclear responses of {isotope.name} did not finish within {TIMEOUT_S:g} s "
+                                   "(ADROIT_HAXTON_TIMEOUT_S); nothing was cached") from None
+    try:
+        computed = json.loads(done.stdout)[isotope.name]
+    except (ValueError, KeyError, TypeError):
+        raise ResponsesUnavailable(f"the nuclear-response driver gave no responses for {isotope.name}") from None
+    result = checked(computed, isotope)
+    if input_identity(isotope, interaction) != identity:      # an input replaced while it ran: not kept as either
+        raise ResponsesUnavailable(f"an input of {isotope.name}'s nuclear responses changed while they were computed; "
+                                   "nothing was cached: compute them again")
+    from adroit.core.durable import write_atomic
+    write_atomic(cache, json.dumps({"identity": identity, "responses": computed}).encode())
+    return result
+
+
+def _splines(element: str, mass_number: int, atomic_number: int,
+             spin: float) -> list[list[list[CubicSpline]]]:
+    """The responses' splines, held in memory under the inputs' identity (ED-02: held by the isotope alone, a long-lived
+    process had kept the old responses after an input changed)."""
+    isotope = Isotope(element=element, mass_number=mass_number, atomic_number=atomic_number,
+                      spin=spin, mass_fraction=1.0)
+    return _splines_of(element, mass_number, atomic_number, spin, input_identity(isotope))
 
 
 @lru_cache(maxsize=64)
-def _splines(element: str, mass_number: int, atomic_number: int,
-             spin: float) -> list[list[list[CubicSpline]]]:
+def _splines_of(element: str, mass_number: int, atomic_number: int, spin: float,
+                identity: str) -> list[list[list[CubicSpline]]]:
     isotope = Isotope(element=element, mass_number=mass_number, atomic_number=atomic_number,
                       spin=spin, mass_fraction=1.0)
     table = responses_on_grid(isotope)

@@ -5,11 +5,13 @@ source actually used**, including indirect dependencies, reference calculations
 and validation/cross-check programs. Record versions/commits. Do not attribute a
 component's precision, likelihood or physical method solely to ADROIT.
 
-The [README](../README.md#citing-adroit-and-its-dependencies) provides a copyable
-LaTeX block. Copy [dependencies.bib](dependencies.bib) into your paper project;
-its keys match the block and the table below.
+Cite the ADROIT paper, [arXiv:2611.38197](https://arxiv.org/abs/2611.38197)
+(`Unwin2026ADROIT` in the bibliography), with the software. The
+[README](../README.md#citing-adroit-and-its-dependencies) provides copyable
+entries for both. Copy [dependencies.bib](dependencies.bib) into your paper
+project and select the citations for the tools you used from the table below.
 Use `\usepackage{hyperref}` or `\usepackage{url}` in a LaTeX preamble to render the
-bibliography's source links. The ADROIT entry names the repository; add the
+bibliography's source links. The `ADROIT` software entry names the repository; add the
 commit or release used in your manuscript.
 
 ## Complete external-tool and data manifest

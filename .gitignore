@@ -28,6 +28,7 @@ htmlcov/
 *.synctex.gz
 *.toc
 docs/*.pdf
+docs/paper/
 docs/paper/*.pdf
 docs/paper/*.log
 projects/
@@ -54,3 +55,6 @@ drafts/
 output/
 scratch_evidence/
 docs/paper/
+
+# the negative-control runner's kept outputs
+docs/usable_models/negative_controls_output/

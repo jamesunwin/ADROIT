@@ -96,3 +96,50 @@ async def test_no_agreement_shows_each_mismatch_and_a_suggestion_starts_a_new_ch
     await user.should_see("Run:")
     again = RecordChecker(catalog).request(calls[-1]["command"][2])
     assert again.instruction == "read the alternative background estimate on line 3" and again.retries == 0
+
+
+async def test_the_check_session_link_opens_its_own_page_in_every_state(user: User, tmp_path, monkeypatch):
+    """The auditor's B2-11 (high): the run outcome's "Open the check's session" link opened the interpretation session's page,
+    which reads an extraction scope a check session does not have: a server error. Followed for a check running, approved,
+    back to the researcher and stopped, it shows the check's request, outcome and spending."""
+    from pathlib import Path
+
+    from adroit.core.record_check import CheckOutcome
+    from adroit.ui import outcomes
+    catalog, r = _record(tmp_path, monkeypatch)
+    service = checker(catalog)
+    build_pages(tmp_path / "runs")
+    states = {}
+    running = service.start(r.reference, "limit", 1.0).session_id
+    states[running] = "Outcome: running or not finished"
+    approved = service.start(r.reference, "limit", 1.0).session_id
+    fake = FakeLLMClient([verdict()])
+    assert service.run(approved, llm_for=lambda model: fake).status == "approved"
+    states[approved] = "Outcome: approved by the model's check"
+    for status, words in (("needs_you", "Outcome: back to you: no agreement"), ("stopped", "Outcome: stopped")):
+        session = service.start(r.reference, "limit", 1.0).session_id
+        (service.budgets.folder(session) / "outcome.json").write_text(CheckOutcome(
+            session_id=session, status=status, final_revision=r.reference, result_id="limit",
+            mismatches=["the background count: 0.4 against 0.5"] if status == "needs_you" else [],
+            why="the budget ran out" if status == "stopped" else "", finished_at="2026-11-28T12:00:00Z"
+        ).model_dump_json())
+        states[session] = words
+    for session, words in states.items():
+        folder = tmp_path / "runs" / session[:8]
+        folder.mkdir(parents=True)
+        done = service.outcome(session)
+        if done is not None:                                   # the command writes its outcome into the run's folder
+            (folder / "record_check.json").write_text(done.model_dump_json())
+        job = engine.Job(title="check", kind="record_check", folder=str(folder),
+                         status="running" if done is None else "completed", returncode=None if done is None else 0,
+                         command=["experiments", "check", session, "--budget", "1", "--out", str(folder)])
+        link = next(x for x in outcomes.record_check_outcome(tmp_path / "runs", Path(folder), job).links
+                    if x.label == "Open the check's session")
+        assert link.target.startswith("/experiments/record_check?")
+        await user.open(link.target)
+        await user.should_see(words)
+        await user.should_see("Result limit, checked by")
+        await user.should_see("Spending:")
+        await user.should_not_see("Server error")
+    await user.open("/experiments/record_check?session=" + "f" * 32)
+    await user.should_see("Not a record check session ADROIT can read")

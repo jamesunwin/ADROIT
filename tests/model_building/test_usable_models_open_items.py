@@ -6,7 +6,9 @@ import pytest
 
 from adroit.agents.ideas import ModelProposal, ModelProposals, ValueProposals, ValuesAgent
 from adroit.agents.llm import FakeLLMClient
-from adroit.core.model_spec import Charges, FieldRole, ModelField
+import numpy as np
+
+from adroit.core.model_spec import Charges, FieldRole, ModelField, ModelSpec
 from adroit.library.personal import usable
 from adroit.model_building import usable_models as um
 from adroit.model_building.spectrum import spectrum
@@ -44,6 +46,25 @@ def test_a_term_that_breaks_a_complex_fields_number_is_marked_and_the_true_porta
     portal, _ = um.finish(spec, {"lam_H_phi_2": (0.1, "")}, [])
     assert usable(portal).ok and not [a for a in portal.assumptions if "breaks the number" in a]
 
+
+
+def test_number_breaking_is_called_a_mass_splitting_only_where_it_is_one() -> None:
+    """UO-12 (1.0.2): a holomorphic φ⁴ (+ h.c.) at zero vacuum breaks φ's number but adds no quadratic term: φ stays at
+    one mass, while the note and the values call's marker had said it splits. H†Hφφ does split it."""
+    spec = generated(PHI)
+    quartic = next(t for t in spec.terms if t.coupling == "lam_phi_2")             # phi⁴
+    portal = next(t for t in spec.terms if t.coupling == "lam_H_phi")              # H H* phi phi
+    assert not um.splits_mass(spec, quartic, "phi") and um.splits_mass(spec, portal, "phi")
+    done, _ = um.finish(spec, {"lam_H_phi_2": (0.1, ""), "lam_phi_2": (0.1, ""), "lam_phi_4": (0.1, "")}, [])
+    note = next(a for a in done.assumptions if a.startswith("lam_phi_2 = "))
+    assert "breaks the number of phi" in note and "does not split its components in mass" in note
+    odd = sorted(round(s.mass_gev, 6) for s in spectrum(done).states if s.parity == -1)
+    assert len(set(odd)) == 1                                                       # one mass, as the note says
+    fake = FakeLLMClient([ValueProposals()])
+    ValuesAgent(fake).run("a complex scalar singlet with a Higgs portal", [spec])
+    text = fake.calls[0]["messages"][0]["content"]
+    assert "- lam_phi_2: in V: phi phi phi phi [breaks phi's number]; 0" in text
+    assert "[breaks phi's number: splits phi into separate particles]" in text     # H H* phi phi, as before
 
 def test_a_term_joining_two_complex_fields_is_never_called_breaking() -> None:
     """phi₁ phi₂* may keep a combined number: only a term in which one complex field alone moves is named."""
@@ -153,6 +174,23 @@ def test_a_mass_the_vacuum_gives_is_not_called_missing() -> None:
     missing = support(spec)["missing_parameters"]
     assert not [m for m in missing if m.startswith("mass of")]
 
+
+
+def test_the_review_panel_asks_only_for_what_support_counts_missing() -> None:
+    """UO-13 (1.0.2): the completion panel (``model_library.missing_values``) had asked for "mass of Zp" and "mass of
+    phiD" on a usable Higgsed-vector draft, though the vacuum gives both; filling them made a draft that "states its
+    mass twice". It asks for what ``support`` counts missing, and nothing else."""
+    from adroit.library.personal import support
+    from adroit.ui.model_library import missing_values
+    spec = generated(DARK, VECTOR.model_copy(update={"mass_gev": None}),
+                     DARK_HIGGS.model_copy(update={"mass_gev": None}))
+    asked = missing_values(spec)
+    assert not [name for kind, name in asked if kind == "mass"]
+    counted = support(spec)["missing_parameters"]
+    assert [f"coefficient {name}" for kind, name in asked if kind == "coupling"] == counted
+    open_mass = generated(DARK.model_copy(update={"mass_gev": None}), VECTOR.model_copy(update={"mass_gev": None}),
+                          DARK_HIGGS.model_copy(update={"mass_gev": None}))
+    assert ("mass", DARK.name) in missing_values(open_mass)        # the dark matter's own mass is still asked for
 
 # --- phase C: the repair round and the plain "none could be built" --------------------------------------------------
 
@@ -315,7 +353,8 @@ def test_a_saddle_the_dark_matters_mass_cannot_lift_is_named() -> None:
     other = ModelField(name="S", role=FieldRole.mediator, spin=0, self_conjugate=True, dark_parity=1, mass_gev=100.0)
     spec = generated(H2.model_copy(update={"mass_gev": 300.0}), other)
     done, problems = um.finish(spec, {"lam_H_S": (-1.0, ""), "lam_H2": (0.1, ""), "lam_S": (0.1, "")}, [])
-    assert any("is a saddle" in p and "whatever the Lagrangian mass of H2" in p for p in problems)
+    assert any("is a saddle" in p and "no Lagrangian mass of H2 up to" in p and "the search reached its limit" in p
+               for p in problems)
     assert not usable(done).ok
 
 
@@ -370,6 +409,13 @@ def test_a_b_minus_l_model_with_its_standard_model_charges_and_right_handed_neut
     assert result.dropped == [] and [m.general.name for m in result.models] == ["B-L"]
     assert "A second exception: when Standard Model fermions carry charge under a new gauged U(1)" in \
         fake.calls[0]["system"]
+    system = " ".join(fake.calls[0]["system"].split())
+    # UO-20 (1.0.2): the instructions themselves, not only their heading: each multiplet with its charges and
+    # chirality, generations 3, role standard_model, and the charges of B − L
+    for said in ('Q (su3 "3", su2 2, Y = 1/6, chirality "L")', 'uR (su3 "3", Y = 2/3, "R")',
+                 'dR (su3 "3", Y = -1/3, "R")', 'L (su2 2, Y = -1/2, "L")', 'eR (Y = -1, "R")',
+                 "each with generations 3 and role standard_model", "B - L: 1/3 for quarks, -1 for leptons"):
+        assert said in system, said
 
 
 def test_a_field_stating_its_mass_twice_keeps_one_and_says_so() -> None:
@@ -440,3 +486,178 @@ def test_the_no_model_statement_never_claims_a_repair_round_that_was_not_made() 
     report = ideas.report(result)
     assert fake.call_count == 2 and "including any repair round the model builder made" in report
     assert "one repair round" not in report
+
+
+def test_notes_naming_different_symbols_signs_or_pairings_are_all_kept() -> None:
+    """R7-01 (1.0.2; the auditor's controls/word_edges.py): short and Greek identifiers and signs had been dropped, and which
+    predicate belongs to which species lost; each pair kept only its first note, through ``finish`` too."""
+    for pair in (["The H coupling is omitted", "The S coupling is omitted"],
+                 ["χ coupling omitted", "φ coupling omitted"],
+                 ["The splitting is +100 keV", "The splitting is -100 keV"],
+                 ["The splitting is +100 keV", "The splitting is −100 keV"],
+                 ["muon coupling omitted, tau coupling retained", "muon coupling retained, tau coupling omitted"]):
+        assert um.distinct(pair) == pair, pair
+        done, _ = um.finish(generated(SINGLET), {"lam_H_S": (0.1, "")}, pair)
+        assert done.dropped == pair, pair
+    assert um.distinct(["The splitting is 100 keV", "The splitting is +100 keV"]) == ["The splitting is +100 keV"]
+
+
+@pytest.mark.parametrize("stop", ["saddle", "engine"])
+def test_a_failed_dark_matter_mass_solve_never_offers_the_model_at_another_mass(monkeypatch, stop) -> None:
+    """UO-17 (1.0.2): a dark-matter solve that failed (a saddle no climb lifted, or the engine stopping mid-solve) had
+    returned the model unchanged with a problem that did not block, so it was offered with its dark matter at another
+    mass (the auditor's portal case: requested at 300 GeV, offered at 200). Every failed solve now blocks, naming the stated
+    mass not reached, while the model at its stated Lagrangian mass stays computable."""
+    import sys
+    from adroit.model_building import spectrum as sp
+    from adroit.model_building.gauge_basis import GaugeBasisError
+    real = sp.spectrum
+
+    def failing_inside_the_solve(spec):
+        if sys._getframe(1).f_code.co_name == "physical_mass":
+            raise GaugeBasisError("the potential is a saddle at this trial") if stop == "saddle" else \
+                ArithmeticError("the spectrum did not converge at this trial")
+        return real(spec)
+    monkeypatch.setattr(sp, "spectrum", failing_inside_the_solve)
+    result = built([H2], *TEXTBOOK)
+    assert result.models == [] and len(result.dropped) == 1
+    assert um.UNSOLVED in result.dropped[0] and "the dark matter's stated mass, 70 GeV, was not reached" in \
+        result.dropped[0]
+    _, _, problems = um.physical_mass(generated(H2))
+    assert problems and problems[0].startswith(um.UNSOLVED)
+
+
+def test_a_dark_matter_mass_solved_is_still_offered() -> None:
+    """UO-17's passing control: the textbook doublet's solve succeeds and the model is offered at 70 GeV."""
+    result = built([H2], *TEXTBOOK)
+    assert len(result.models) == 1 and spectrum(result.models[0].general).dark_matter().mass_gev == \
+        pytest.approx(70.0, rel=1e-6)
+
+
+def _majorana_yukawa(n: int, lorentz: str, conjugated: bool) -> ModelSpec:
+    """A Y = 0 Majorana n-plet X at 300 GeV with y X X S (+ h.c.), y = 0.1, ⟨S⟩ = 20 GeV (the auditor's metric_regression)."""
+    term = dict(fields=[dict(field="X", conjugate=conjugated), dict(field="X"), dict(field="S")], lorentz=lorentz,
+                coupling="y", plus_hc=True, text="y X X S")
+    return ModelSpec.model_validate(dict(
+        name="m", phase="unbroken", stability="Z2", couplings=[dict(name="y", value=0.1)], terms=[term],
+        fields=[dict(name="X", role="dark_matter", spin=0.5, self_conjugate=True, mass_gev=300.0, dark_parity=-1,
+                     charges={"su2": n}),
+                dict(name="S", role="mediator", spin=0, self_conjugate=True, vev_gev=20.0, mass_gev=500.0,
+                     dark_parity=1)]))
+
+
+@pytest.mark.parametrize("conjugated", [False, True])
+@pytest.mark.parametrize("lorentz, mass", [("chiral", 296.0), ("scalar", 292.0)])
+@pytest.mark.parametrize("n", [1, 3, 5])
+def test_a_metric_paired_majorana_yukawa_gives_every_component_the_analytic_mass(n, lorentz, mass, conjugated) -> None:
+    """UO-10 (1.0.2): L-3's conjugation of the h.c. had broken X X S written without a conjugation mark (two
+    self-conjugate fields, whose tensor pairs them by the metric already): "a fermion mass term joins X and X across
+    unbroken charges" for the triplet and quintuplet; its scalar form had applied the barred field's metric too. Every
+    component now has the singlet's analytic Majorana mass, M − (α + β) y ⟨S⟩ (P_R alone: 296 GeV; scalar: 292), its
+    charges 0 to (n − 1)/2, written plainly or with X conjugated (the control)."""
+    states = spectrum(_majorana_yukawa(n, lorentz, conjugated))
+    odd = sorted((s.mass_gev, s.charge) for s in states.states if s.parity == -1)
+    assert [m for m, _ in odd] == [pytest.approx(mass, abs=1e-6)] * len(odd)
+    assert sorted({abs(q) for _, q in odd}) == [float(q) for q in range((n - 1) // 2 + 1)]
+
+
+def test_identical_fermions_keep_an_invariant_symmetric_only_under_the_joint_exchange() -> None:
+    """UO-11 (1.0.2): ε_ij ε_abc Qx Qx Sx, Qx in (3, 2, 1/6) and Sx in (3, 1, −1/3), is symmetric only under the joint
+    exchange of the two Qx; each group's tensor had been symmetrised alone, the colour one vanished, and the term was
+    refused ("no unique pairing of its colour indices"). The whole tensor is the hand tensor now."""
+    from adroit.core.model_spec import ModelTerm, Occurrence
+    from adroit.model_building import indices as ix
+    q = ModelField(name="Qx", role=FieldRole.dark_matter, spin=0.5, charges=Charges(su3="3", su2=2, hypercharge=1 / 6))
+    s = ModelField(name="Sx", role=FieldRole.mediator, spin=0, charges=Charges(su3="3", hypercharge=-1 / 3))
+    spec = ModelSpec(name="qqs", phase="unbroken", fields=[q, s])
+    term = ModelTerm(fields=[Occurrence(field="Qx"), Occurrence(field="Qx"), Occurrence(field="Sx")], lorentz="scalar",
+                     coupling="y", plus_hc=True, text="Qx Qx Sx")
+    c = ix.default_contraction(spec, term)
+    got = ix._symmetrised(c).reshape(2, 2, 1, 3, 3, 3)[:, :, 0]
+    eps2 = np.array([[0, 1], [-1, 0]], float)
+    eps3 = np.zeros((3, 3, 3))
+    for (a, b, d), sign in {(0, 1, 2): 1, (1, 2, 0): 1, (2, 0, 1): 1, (0, 2, 1): -1, (2, 1, 0): -1, (1, 0, 2): -1}.items():
+        eps3[a, b, d] = sign
+    hand = np.multiply.outer(eps2, eps3)
+    ratio = got.ravel() @ hand.ravel() / (hand.ravel() @ hand.ravel())
+    assert abs(ratio) > 1e-6 and np.allclose(got, ratio * hand)
+
+
+def test_a_term_whose_identical_fields_cancel_its_only_invariant_is_refused() -> None:
+    """UO-11's control: three identical colour-triplet scalars, ε_abc S S S, vanish (fully antisymmetric)."""
+    from adroit.core.model_spec import ModelTerm, Occurrence
+    from adroit.model_building import indices as ix
+    s = ModelField(name="S3", role=FieldRole.dark_matter, spin=0, self_conjugate=False, charges=Charges(su3="3"))
+    spec = ModelSpec(name="sss", phase="unbroken", fields=[s])
+    term = ModelTerm(fields=[Occurrence(field="S3")] * 3, lorentz="scalar", coupling="k", text="S3 S3 S3")
+    with pytest.raises(ix.IndexError_, match="0 independent gauge contractions|cancel its only gauge invariant"):
+        ix.default_contraction(spec, term)
+
+
+
+@pytest.mark.parametrize("values, mass, bare", [((0.1, -0.55, -0.4, 3.5), 2.0, 194.664),
+                                                 ((-0.03, -0.08, -0.01, 0.1), 0.5, 62.7759),
+                                                 ((0.1, -0.1, -0.05, 0.1), 70.0, 89.0573)])
+def test_a_light_dark_matter_mass_beyond_the_old_climb_bound_is_solved(values, mass, bare) -> None:
+    """UO-18 (1.0.2; the auditor's r5_saddle_bound.py): twelve doublings of the requested m² had bounded the climb out of a
+    saddle, so a 2 GeV doublet (its solution at a bare mass of 194.664 GeV) and 0.5 GeV at L-8's couplings (62.776 GeV)
+    were refused as saddles "whatever the Lagrangian mass". The climb is bounded by the spectrum's own scale now; 70 GeV,
+    inside the old bound, is the control."""
+    spec = generated(H2.model_copy(update={"mass_gev": mass}))
+    done, problems = um.finish(spec, {n: (v, "") for (n, _), v in zip(TEXTBOOK, values)}, [])
+    assert problems == [] and spectrum(done).dark_matter().mass_gev == pytest.approx(mass, rel=1e-6)
+    assert any(f"its Lagrangian mass is {bare:g} GeV" in a for a in done.assumptions)
+
+
+@pytest.mark.parametrize("guarded", [True, False])
+def test_a_dark_matter_solve_that_moves_a_solved_mass_is_refused_through_the_build(monkeypatch, guarded) -> None:
+    """UO-19 (1.0.2; the auditor's r5_integration_guard.py): removing ``finish``'s call of ``final_check`` had left every
+    UO-07 regression passing. Here the dark-matter solve succeeds but moves the dark Higgs, whose mass the vacuum solve
+    had set (as the auditor's portal 0.01 moved a to 400.24 GeV): the build refuses the model through ``_judge``. The control
+    (``guarded`` False) removes the check, and the moved model is offered: the call is what refuses it."""
+    real = um.physical_mass
+
+    def moving(spec):
+        done, notes, problems = real(spec)
+        moved = [c.model_copy(update={"value": c.value * 1.3}) if c.name == "lam_phiD" else c for c in done.couplings]
+        return done.model_copy(update={"couplings": moved}), notes, problems
+    monkeypatch.setattr(um, "physical_mass", moving)
+    if not guarded:
+        monkeypatch.setattr(um, "final_check", lambda *a, **k: [])
+    result = built([DARK, VECTOR, DARK_HIGGS], ("g_Zp", 0.5), ("lam_H_phiD", 0.01))
+    if guarded:
+        assert result.models == [] and len(result.dropped) == 1
+        assert um.UNSOLVED in result.dropped[0] and "phiD is at" in result.dropped[0]
+    else:
+        assert len(result.models) == 1
+        assert um._state_of(spectrum(result.models[0].general), "phiD", 0) != pytest.approx(500.0, rel=1e-3)
+
+
+def test_notes_with_swapped_predicates_numbered_or_cased_symbols_are_all_kept() -> None:
+    """B1-02 (1.0.2; the batch 1 audit, R7-01's neighbour): three pairs had each kept only their first note, through
+    ``finish`` too: the same words with the predicates swapped, symbols differing by a digit, and by case."""
+    for pair in (["Muon coupling omitted and tau coupling retained", "Tau coupling omitted and muon coupling retained"],
+                 ["g1 coupling omitted", "g2 coupling omitted"],
+                 ["The H coupling is omitted", "The h coupling is omitted"]):
+        assert um.distinct(pair) == pair, pair
+        done, _ = um.finish(generated(SINGLET), {"lam_H_S": (0.1, "")}, pair)
+        assert done.dropped == pair, pair
+    assert um.distinct(["Muon coupling omitted", "muon coupling omitted"]) == ["Muon coupling omitted"]
+
+
+def test_only_a_bare_potential_coupling_is_marked_in_v_and_converted() -> None:
+    """UO-16 (1.0.2): a pure-scalar term's formula (lam_H_S**2) had been marked "in V" while ``finish`` converts
+    nothing for it, so the meaning the prompt gave differed from the one stored. A bare coupling is marked and
+    converted, as before; a formula is shown with its own convention."""
+    spec = generated(SINGLET)
+    portal = next(t for t in spec.terms if t.coupling == "lam_H_S")
+    squared = spec.model_copy(update={"terms": [t.model_copy(update={"coupling": "lam_H_S**2"}) if t is portal else t
+                                                for t in spec.terms]})
+    assert "lam_H_S" in um.potential_couplings(spec)
+    assert "lam_H_S" not in um.potential_couplings(squared) and "lam_H_S**2" not in um.potential_couplings(squared)
+    fake = FakeLLMClient([ValueProposals()])
+    ValuesAgent(fake).run("a scalar singlet", [squared])
+    text = fake.calls[0]["messages"][0]["content"]
+    assert "- lam_H_S: a formula, its parameters' values in L as stored:" in text
+    done, _ = um.finish(squared, {"lam_H_S": (0.1, "")}, [])
+    assert next(c.value for c in done.couplings if c.name == "lam_H_S") == 0.1          # stored as given, in L

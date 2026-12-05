@@ -10,7 +10,23 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
+import hashlib
 from io import BytesIO
+
+
+@dataclass(frozen=True)
+class ImageBytes:
+    """A stored image's bytes as they were checked, sent to a model as they are (PR-06, 2026-11-27): a path read again
+    by the provider's encoder could show a file replaced after its check while the receipt bound the checked one.
+    ``suffix`` gives the media type; ``label`` names the stored asset (its recorded SHA-256)."""
+    data: bytes
+    suffix: str
+    label: str = ""
+
+    @property
+    def sha256(self) -> str:
+        return hashlib.sha256(self.data).hexdigest()
 
 
 @contextmanager

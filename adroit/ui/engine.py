@@ -288,6 +288,31 @@ STILL_RUNNING = ("Its calculation still runs (processes {pids}) although its run
                  "Cancel stops it, and nothing resumes until it has ended.")
 
 
+UNRESOLVED_RESUME = ("Not resumed: its earlier calculation may have left processes running, and a new one is not started "
+                     "beside them nor its record of them replaced (resume once they have ended)")
+
+
+def _unresolved_group(job: Job) -> list[int]:
+    """The members of an unproven group of the job's calculation's number that may still be its calculation's
+    (``calculation_unproven``), which withhold its resume (IR-01); [] where the number's leader runs with a start known
+    to differ from the recorded one. A process-group number is not reused while any member of its group lives, so that
+    leader's group is another's and the calculation's group has ended: such a recycled number is neither signalled nor
+    waited for (DW-03)."""
+    held = calculation_unproven(job)
+    if held and job.calculation in held and _known(job.calculation_started):
+        now = process_started(job.calculation)
+        if _known(now) and abs(now - job.calculation_started) > SAME_START_S:
+            return []
+    return held
+
+
+def unresolved(job: Job) -> str:
+    """What a closed job's unresolved calculation group is said as (``unproven_note``), "" where none is left: its
+    resume is withheld until the group has ended (IR-01)."""
+    held = _unresolved_group(job) if job.status in ("failed", "cancelled") else []
+    return unproven_note(job, held) if held else ""
+
+
 def left_running(job: Job) -> str:
     """What a closed job's calculation still running is said as (``STILL_RUNNING``), "" where none runs: only a
     failed or cancelled job is asked, whose runner can have ended without ending it."""
@@ -567,19 +592,26 @@ def _progress(folder: Path) -> tuple[Progress | None, str]:
         return None, f"its progress record, progress.json, cannot be read ({reason(error)})"
 
 
+RESUMABLE = ("track1", "single-idea")      # each continues its Track 1 checkpoints (OB-05: Explain a signal's too)
+
+
 def resume(folder: Path, popen=subprocess.Popen) -> Job:
-    """Resume an interrupted Track 1 command through the existing detached runner: the same job (its folder, title,
-    kind and confirmed budget), with ``--resume``. The check and the restart hold the folder's lock, so of two resumes
+    """Resume an interrupted Track 1 or Explain a signal command through the existing detached runner: the same job
+    (its folder, title, kind and confirmed budget), with ``--resume``; Explain a signal's fit is computed again and its
+    plane continues from its checkpoints. The check and the restart hold the folder's lock, so of two resumes
     one starts and the other finds the job running."""
     folder = Path(folder)
     with job_lock(folder):
         job = poll(folder, locked=True)
-        if job.kind != "track1" or job.status not in ("failed", "cancelled"):
-            raise ValueError("Only an interrupted Track 1 job can be resumed")
+        if job.kind not in RESUMABLE or job.status not in ("failed", "cancelled"):
+            raise ValueError("Only an interrupted Track 1 or Explain a signal job can be resumed")
         left = calculation_alive(job)
         if left:                              # its earlier calculation still runs (ID-01): never two at once
             raise ValueError(f"Its earlier run's calculation still runs (processes {', '.join(map(str, left))}): "
                              "Cancel it, then resume once it has ended")
+        held = _unresolved_group(job)         # its leader ended, members left (IR-01): not signalled, never untracked
+        if held:
+            raise ValueError(f"{UNRESOLVED_RESUME}: {unproven_note(job, held)}")
         if not (folder / ".track1-checkpoint/manifest.json").exists():
             raise ValueError("This run has no scientific checkpoint")
         with (folder / "job_history.jsonl").open("a") as stream:

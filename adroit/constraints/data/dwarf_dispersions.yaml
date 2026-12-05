@@ -1,0 +1,99 @@
+# Each dwarf galaxy's stellar line-of-sight velocity dispersion, and the 2015 combined analysis's J-factors, for the
+# rate of velocity-dependent annihilation in each dwarf (OR-01, 1.0.2; record dwarf-dispersions-2019). Transcribed as
+# printed from the arXiv HTML of each source (2026-11-29): to be verified by a person against the published tables
+# before any verdict uses it.
+sources:
+  dispersions: "Simon 2019, ARA&A 57, 375, arXiv:1901.05465, Table 1 (σ, km/s; upper limits at 90% CL); arXiv v1 HTML"
+  j_factors: "Ackermann et al. (Fermi-LAT) 2015, PRL 115, 231301, arXiv:1503.02641, Table 1 (log10 J_obs, GeV² cm⁻⁵, NFW, 0.5°); arXiv v2 HTML"
+# σ as printed (km/s); a dwarf with an upper limit only is given as {upper_limit: X}; one the table leaves blank is not
+# listed (its rate is at the convention, 10 km/s, and said)
+dispersions_km_s:
+  Sculptor: 9.2
+  Triangulum II: {upper_limit: 3.4}
+  Segue 2: {upper_limit: 2.2}
+  Hydrus I: 2.7
+  Fornax: 11.7
+  Horologium I: 4.9
+  Reticulum II: 3.3
+  Eridanus II: 6.9
+  Carina: 6.6
+  Carina II: 3.4
+  Carina III: 5.6
+  Ursa Major II: 5.6
+  Leo T: 7.5
+  Segue 1: 3.7
+  Leo I: 9.2
+  Sextans: 7.9
+  Ursa Major I: 7.0
+  Willman 1: 4.0
+  Leo II: 7.4
+  Leo V: 2.3
+  Leo IV: 3.3
+  Crater II: 2.7
+  Hydra II: {upper_limit: 3.6}
+  Coma Berenices: 4.6
+  Canes Venatici II: 4.6
+  Canes Venatici I: 7.6
+  Boötes II: 10.5
+  Boötes I: 4.6
+  Ursa Minor: 9.5
+  Draco II: {upper_limit: 5.9}
+  Hercules: 5.1
+  Draco: 9.1
+  Sagittarius: 9.6
+  Pegasus III: 5.4
+  Aquarius II: 5.4
+  Tucana II: 8.6
+  Grus I: 2.9
+  Pisces II: 5.4
+  Tucana III: {upper_limit: 1.2}
+# the 15 dwarfs of the 2015 combined analysis, log10 J as printed (the record fermi-1503.02641-dsph's stacked limit)
+fermi_2015_log10_j:
+  Boötes I: 18.8
+  Canes Venatici II: 17.9
+  Carina: 18.1
+  Coma Berenices: 19.0
+  Draco: 18.8
+  Fornax: 18.2
+  Hercules: 18.1
+  Leo II: 17.6
+  Leo IV: 17.9
+  Sculptor: 18.6
+  Segue 1: 19.5
+  Sextans: 18.4
+  Ursa Major II: 19.3
+  Ursa Minor: 18.8
+  Willman 1: 19.1
+# McDaniel et al. 2024's benchmark names (dwarf_likelihood.BENCHMARK) as the dispersion table names them; those the
+# table does not give (Bootes_4, Centaurus_1, Cetus_2, Cetus_3, Columba_1, Grus_2, Phoenix_2, Pictor_1, Pictor_2,
+# Reticulum_3, Sagittarius_2, Tucana_4, Tucana_5) are at the convention, and said
+mcdaniel_names:
+  Aquarius_2: Aquarius II
+  Bootes_2: Boötes II
+  Canes_V1: Canes Venatici I
+  Canes_V2: Canes Venatici II
+  Carina: Carina
+  Carina_2: Carina II
+  Carina_3: Carina III
+  Berenices: Coma Berenices
+  Draco: Draco
+  Eridanus_2: Eridanus II
+  Fornax: Fornax
+  Hercules: Hercules
+  Horologium_1: Horologium I
+  Hydrus_1: Hydrus I
+  Leo_1: Leo I
+  Leo_2: Leo II
+  Leo_4: Leo IV
+  Leo_5: Leo V
+  Pegasus_3: Pegasus III
+  Pisces_2: Pisces II
+  Reticulum_2: Reticulum II
+  Segue_1: Segue 1
+  Sextans: Sextans
+  Tucana_2: Tucana II
+  Ursa_Major_1: Ursa Major I
+  Ursa_Major_2: Ursa Major II
+  Ursa_Minor: Ursa Minor
+  Draco_2: Draco II
+  Grus_1: Grus I

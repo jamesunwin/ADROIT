@@ -237,12 +237,25 @@ The workbench is designed for local, single-user use. Import executable model fi
 
 ## Citing ADROIT and its dependencies
 
-For a publication, cite ADROIT and the physics packages and experimental inputs used in your calculation. The repository's [bibliography](docs/dependencies.bib) contains an `ADROIT` entry and citations for the dependencies; the [citation guide](docs/citations.md) explains which to include. Study exports can also provide references for their recorded inputs.
+For a publication, cite ADROIT and the physics packages and experimental inputs used in your calculation. The repository's [bibliography](docs/dependencies.bib) contains the paper's entry (`Unwin2026ADROIT`), an `ADROIT` software entry and citations for the dependencies; the [citation guide](docs/citations.md) explains which to include. Study exports can also provide references for their recorded inputs.
 
 Record the software version and the exact source revision used. You can obtain the latter from the ADROIT folder with:
 
 ```bash
 git rev-parse HEAD
+```
+
+The ADROIT paper is [arXiv:2611.38197](https://arxiv.org/abs/2611.38197):
+
+```bibtex
+@article{Unwin2026ADROIT,
+  author = {Unwin, James},
+  title = {{ADROIT: Agentic Dark matter Reinterpretation and Operator Inference Toolkit}},
+  year = {2026},
+  eprint = {2611.38197},
+  archivePrefix = {arXiv},
+  primaryClass = {hep-ph},
+}
 ```
 
 The current software citation is:
@@ -253,7 +266,7 @@ The current software citation is:
   year = {2026},
   title = {{ADROIT: Agentic Dark matter Reinterpretation and Operator Inference Toolkit}},
   howpublished = {\url{https://github.com/jamesunwin/ADROIT}},
-  note = {Version 1.0.0; report the version and commit used},
+  note = {Version 1.0.2; report the version and commit used},
 }
 ```
 
@@ -268,7 +281,7 @@ The current software citation is:
 | Importing a limit or signal | [Experimental input guide](docs/experimental_interpretation_and_anomaly_intake.md) |
 | Several calculations or an exported study | [Batches and bundles](docs/workbench_batches_and_bundles.md) |
 | What was calculated at a point | [Inspecting studies](docs/workbench_inspection.md) |
-| Scope and known limitations | [Release notes](docs/release_notes_v1.0.0.md), and what 1.0.1 changed ([1.0.1](docs/release_notes_v1.0.1.md)) |
+| Scope and known limitations | [Release notes](docs/release_notes_v1.0.0.md), and what 1.0.1 and 1.0.2 changed ([1.0.1](docs/release_notes_v1.0.1.md), [1.0.2](docs/release_notes_v1.0.2.md)) |
 | How it was validated and audited | [Validation and audits](docs/validation_and_audits.md) |
 | Development history | [Changelog](CHANGELOG.md), [build record](docs/adroit_build.md) and [development guide](DEVELOPMENT.md) |
 

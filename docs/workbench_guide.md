@@ -138,6 +138,13 @@ SHM by direct detection; halo robustness incomplete" (or "…; halo-sensitive").
 ("excluded at the central SHM") and drawn excluded with a gold outline. It is never plain pending, and never an
 exclusion throughout the region.
 
+**A point allowed at the halo region's centre** (1.0.2). Likewise, a point its comparisons allow at the region's
+centre, left pending only because its halo region is halo-sensitive or incompletely covered, reads "allowed
+(halo-sensitive)" or "allowed (halo coverage incomplete)": in the point list (each with its own status and filter),
+its page, the plane (drawn allowed with an orange outline), the report and the exports. A plane pending only for this
+reads "VIABLE AT THE CENTRAL SHM (…; NOT ROBUST ACROSS THE HALO REGION)". What is decided is unchanged: such a point
+still does not count as robust. "Pending" is kept where the calculation at the centre reaches no verdict.
+
 **Explain a signal's plane.** The plane around the fitted band shows where the model's own prediction can explain the
 signal:
 - the hatched region is where the prediction meets the signal criterion: its actual spectrum and count, no amplitude

@@ -1,7 +1,7 @@
 """Budgeted source interpretation and explicit exploratory-anomaly confirmation."""
 import json
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import urlencode, quote
 from nicegui import ui
 from adroit.core.experimental_input import ExperimentalDossier
 from adroit.orchestrator.experimental_extraction import ExperimentalExtraction
@@ -117,6 +117,6 @@ def session_page(root: Path,session: str) -> None:
                 cmd+=['--instruction',instruction.value]
             job=engine.launch(cmd,folder,'Interpret experimental source batch',confirmed_budget=s.budget,
                               approval=s.approval)
-            submission.go('/live?path='+rel(root,job.folder))
+            submission.go('/live?path='+quote(rel(root,job.folder),safe='/'))
         except (ValueError,OSError) as error:
             ui.notify(str(error))

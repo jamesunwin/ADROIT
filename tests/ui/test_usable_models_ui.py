@@ -69,6 +69,16 @@ def test_an_idea_with_no_usable_model_is_a_draft_that_says_so_not_an_error() -> 
     assert d.choices == [] and d.not_offered[0].startswith("idm: not offered")
 
 
+def test_an_unusable_model_is_refused_and_nothing_is_saved() -> None:
+    """B34-10 (1.0.2): the semantic control's test: approval of a model that cannot run is refused, whatever the
+    message, and no revision is saved (the message's wording is the test below's)."""
+    svc, s, d = fields_draft()
+    c = d.choices[0]
+    with pytest.raises(ValueError):
+        svc.approve(s.session_id, d.step_id, 0, confirmed=True, expected_model_hash=model_identity(c.spec), tex=c.tex)
+    assert not Catalog().list()
+
+
 def test_an_unusable_model_is_not_saved_and_its_missing_values_make_one_that_is() -> None:
     svc, s, d = fields_draft()
     c = d.choices[0]
@@ -247,5 +257,6 @@ async def test_old_models_are_ready_only_where_they_can_run_and_the_pickers_agre
     await user.should_see("Signal best fits: ready")                 # G5 and the n-plet's own engine
     await user.open("/models/view?" + urlencode({"reference": old_nplet.reference}))
     await user.should_see("Constrain this model (Track 1): not yet")
+    await user.should_see("Explain a signal with this model: not yet")     # OT-10: why, on the same engines
     await user.open("/models/view?" + urlencode({"reference": old_silent.reference}))
-    await user.should_see("Signal best fits with this model (Track 2): not yet")
+    await user.should_not_see("Signal best fits with this model")

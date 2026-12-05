@@ -13,8 +13,8 @@ abstract: >-
 authors:
   - family-names: Unwin
     given-names: James
-version: "1.0.1"
-date-released: "2026-11-27"
+version: "1.0.2"
+date-released: "2026-12-06"
 license: BSD-3-Clause
 repository-code: "https://github.com/jamesunwin/ADROIT"
 doi: 10.5281/zenodo.24591541
@@ -22,9 +22,9 @@ identifiers:
   - type: doi
     value: 10.5281/zenodo.24591541
     description: "All versions (resolves to the latest)"
-  - type: doi
-    value: 10.5281/zenodo.24591542
-    description: "Version 1.0.1"
+  - type: other
+    value: "arXiv:2611.38197"
+    description: "The ADROIT paper"
 keywords:
   - dark matter
   - direct detection

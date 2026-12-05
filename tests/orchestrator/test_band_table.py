@@ -34,6 +34,6 @@ def test_a_range_edge_fit_shows_its_stored_statistic_marked_ineligible(m, q0) ->
 
 def test_the_other_states_are_labelled_and_an_eligible_fit_is_plain() -> None:
     assert _shown(_row(9.0, 4.0)) == "1.77 / 2.00"
-    assert _shown(_row(9.0, 0.25)) == "1.77 / 0.50"            # below the threshold: a valid statistic, shown plainly
+    assert _shown(_row(9.0, 0.25)) == "1.77 / 0.50 (below the criterion; not eligible)"   # kept, labelled (OT-12)
     assert _shown(_row(9.0, None, resolved=False)) == "1.77 / — (unresolved; not eligible)"
     assert _shown(_row(9.0, 6.25, identifiable=False)) == "1.77 / 2.50 (unidentifiable; not eligible)"

@@ -74,9 +74,12 @@ def test_its_views_are_fresh_copies(tmp_path):
     assert "changed" not in found.envelope().warnings and found.figure("plane.png") == PNG
 
 
-def test_a_list_reads_no_evidence_and_no_large_result(tmp_path):
+def test_a_list_reads_no_evidence_and_no_large_result(tmp_path, monkeypatch):
     """A list's version (``evidence=False``, ``limit``): its evidence unread, never assumed; a result larger than the
-    limit not read, said so in its headline's words."""
+    limit not read whole for the list, its headline read through its reduced copy (OT-06, 2026-12-01: a full-size
+    scan's result, 83 MB, had been named damaged, with no badge)."""
+    from adroit.core.config import get_settings
+    monkeypatch.setattr(get_settings(), "data_dir", tmp_path / "data")
     folder = tmp_path / "study"
     a, _ = versions(folder)
     publish(folder, a, "A")
@@ -85,8 +88,46 @@ def test_a_list_reads_no_evidence_and_no_large_result(tmp_path):
     with pytest.raises(ValueError, match="evidence was not read"):
         listed.saved()
     large = resolve(folder, evidence=False, limit=10)
-    assert large.result_state == "unread" and "larger than" in large.headline().damage
-    assert large.record_state == "unread"
+    assert large.result_state == "unread" and large.record_state == listed.record_state == "bound"   # OS-03
+    assert large.headline() == listed.headline() and not large.headline().damage and large.headline().words
+
+
+def test_a_large_result_is_read_whole_once_then_from_its_copy(tmp_path, monkeypatch):
+    """OT-06: the first read of a large version reads and validates it whole and keeps its reduced copy, by its
+    SHA-256, in ADROIT's cache (never in the study's folder); later reads hash it and use the copy."""
+    from adroit.core.config import get_settings
+    monkeypatch.setattr(get_settings(), "data_dir", tmp_path / "data")
+    folder = tmp_path / "study"
+    a, _ = versions(folder)
+    publish(folder, a, "A")
+    before = sorted(p.name for p in folder.iterdir())
+    whole = []
+    real = Path.read_bytes
+    monkeypatch.setattr(Path, "read_bytes", lambda self: whole.append(self.name) or real(self))
+    first = resolve(folder, evidence=False, limit=10).headline()
+    second = resolve(folder, evidence=False, limit=10).headline()
+    assert first == second and whole.count("result.json") == 1
+    assert sorted(p.name for p in folder.iterdir()) == before
+    assert list((tmp_path / "data" / "cache" / "study-headlines").glob("*.json"))
+
+
+def test_a_damaged_large_result_is_still_named_and_a_changed_one_is_not_read_as_the_listed(tmp_path, monkeypatch):
+    """OT-06: a large result is named damaged only when it is (its full validation, kept with its copy); one replaced
+    after the list read its version is not read as that version."""
+    import os
+    from adroit.core.config import get_settings
+    from adroit.orchestrator import study_headline
+    monkeypatch.setattr(get_settings(), "data_dir", tmp_path / "data")
+    folder = tmp_path / "study"
+    a, _ = versions(folder)
+    publish(folder, a, "A")
+    listed = resolve(folder, evidence=False, limit=10)
+    (folder / "result.json").write_text('{"verdict": null, "scan": "x"}' + " " * 20)
+    os.utime(folder / "result.json", ns=(1, 1))
+    changed = study_headline.large(folder / "result.json", listed._result.version, "track1")
+    assert "changed while it was read" in changed.damage
+    damaged = resolve(folder, evidence=False, limit=10)
+    assert damaged.headline().damage and "not a track1 result" in damaged.headline().damage
 
 
 # --- each part it does not hold, named ----------------------------------------------------------------------------

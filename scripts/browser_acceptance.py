@@ -39,6 +39,7 @@ from browser_harness import (NEGATIVE, NotEstablished, Workbench, child_environm
 from browser_harness import free_port  # noqa: E402
 from browser_journeys import DESCRIBES as RUN_DESCRIBES, JOURNEYS as RUN_JOURNEYS, SUBSTITUTED as RUN_SUBSTITUTED  # noqa: E402
 import browser_halo  # noqa: E402
+import browser_signal  # noqa: E402
 
 NOT_ESTABLISHED = 3
 SUBSTITUTED = {
@@ -197,6 +198,9 @@ studies.record(folder, 'track1', 'a toy plane, without the tables')
 # the halo column among them since halo phase 1 (the contract had it; this copy had not, and the merged branch's gate
 # found the history journey heading the drawn table otherwise, 2026-11-12)
 POINT_HEADS = ["point", "kind", "coordinates", "Ωh²", "status", "first exclusion or pending reason", "halo", ""]
+# a point's status as the table words it (OT-09's readings at the reference halo, and the central exclusion, among them)
+STATUS_WORDS = ("allowed", "pending", "excluded", "not evaluated", "excluded at the central SHM",
+                "allowed (halo-sensitive)", "allowed (halo coverage incomplete)")
 OMEGA = re.compile(r"—|-?\d+(\.\d+)?(e[+-]?\d+)?")              # ``points._number``: Ωh² to four figures, or none
 
 
@@ -219,7 +223,7 @@ def point_table(page) -> str:
     assert heads == POINT_HEADS, f"the point table's columns are headed {heads}, not {POINT_HEADS}"
     status, omega = heads.index("status"), heads.index("Ωh²")
     for cells in rows:
-        assert len(cells) == len(heads) and cells[status] in ("allowed", "pending", "excluded", "not evaluated") \
+        assert len(cells) == len(heads) and cells[status] in STATUS_WORDS \
             and OMEGA.fullmatch(cells[omega]) and cells[-1] == "explain", \
             f"the point table's columns: a row reads {cells} under {heads}"
     return f"its point table, drawn: {len(rows)} rows under the {len(heads)} contracted headers, each cell of its kind"
@@ -278,11 +282,14 @@ def journey_history(browser, root: Path) -> list[str]:
 
 
 JOURNEYS = {"network": journey_network, "intake": journey_intake, "no_key": journey_no_key,
-            "uncertain": journey_uncertain, "history": journey_history, **RUN_JOURNEYS, **browser_halo.JOURNEYS}
+            "uncertain": journey_uncertain, "history": journey_history, **RUN_JOURNEYS, **browser_halo.JOURNEYS,
+            **browser_signal.JOURNEYS}
 SUBSTITUTED.update(RUN_SUBSTITUTED)
 SUBSTITUTED.update(browser_halo.SUBSTITUTED)
+SUBSTITUTED.update(browser_signal.SUBSTITUTED)
 DESCRIBES.update(RUN_DESCRIBES)
 DESCRIBES.update(browser_halo.DESCRIBES)
+DESCRIBES.update(browser_signal.DESCRIBES)
 
 
 def substituted(chosen) -> dict[str, str]:
@@ -333,7 +340,7 @@ CONTROLS = [("intake", "intake_read_as_study", "Draft ready for review"),
             ("accounting", "shared_budget_ignored", "which this session shares"),
             ("accounting_uncertain", "reservation_read_as_settled", "('reserved')"),
             ("accounting_lost", "lost_journal_read_as_empty", "the session sent another request"),
-            *browser_halo.CONTROLS]
+            *browser_halo.CONTROLS, *browser_signal.CONTROLS]
 
 
 def run_controls(chrome: str, passed: set[str], chosen: list[str], root: Path) -> tuple[int, int, int]:

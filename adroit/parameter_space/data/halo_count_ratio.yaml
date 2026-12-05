@@ -1,6 +1,6 @@
 declared: adroit/parameter_space/data/halo_validation_points.yaml
 declared_sha256: 73f2486a26e73397a7e80adf1b9339f199d5533cced8fb6846654fccd7f68a4b
-date: '2026-11-13'
+date: '2026-12-03'
 gate_max_discrepancy: 0.15
 modules:
   CDMSlite Run 2:
@@ -11,7 +11,7 @@ modules:
       max_discrepancy: 0.4577040608574372
       passed: false
       declared_sha256: 73f2486a26e73397a7e80adf1b9339f199d5533cced8fb6846654fccd7f68a4b
-      inputs_sha256: 668a933e1228e4f7e6e17f9d841b51b759a8764caf1ea7b38eaa24765608fefd
+      inputs_sha256: ff3716144f4278f8afd77a8678487e94d5205f7510a26536ee88db4498ca610e
       points:
       - halo: centre
         v0_km_s: 233.0
@@ -188,7 +188,7 @@ modules:
       max_discrepancy: 0.9028479003516734
       passed: false
       declared_sha256: 73f2486a26e73397a7e80adf1b9339f199d5533cced8fb6846654fccd7f68a4b
-      inputs_sha256: 668a933e1228e4f7e6e17f9d841b51b759a8764caf1ea7b38eaa24765608fefd
+      inputs_sha256: ff3716144f4278f8afd77a8678487e94d5205f7510a26536ee88db4498ca610e
       points:
       - halo: centre
         v0_km_s: 233.0
@@ -365,7 +365,7 @@ modules:
       max_discrepancy: 0.9028496186414471
       passed: false
       declared_sha256: 73f2486a26e73397a7e80adf1b9339f199d5533cced8fb6846654fccd7f68a4b
-      inputs_sha256: 668a933e1228e4f7e6e17f9d841b51b759a8764caf1ea7b38eaa24765608fefd
+      inputs_sha256: ff3716144f4278f8afd77a8678487e94d5205f7510a26536ee88db4498ca610e
       points:
       - halo: centre
         v0_km_s: 233.0
@@ -543,7 +543,7 @@ modules:
       max_discrepancy: 0.40100666141748964
       passed: false
       declared_sha256: 73f2486a26e73397a7e80adf1b9339f199d5533cced8fb6846654fccd7f68a4b
-      inputs_sha256: 3552abfbd563b35c2b9e493be1cd260ac107d56506f2bed4a5d5c90f92f40a48
+      inputs_sha256: 631efdc13e9195a6f961a5bf5ebad69a74b632ba1534bf0b074c05192ca43d1d
       points:
       - halo: centre
         v0_km_s: 233.0
@@ -718,533 +718,533 @@ modules:
       masses_gev:
       - 30.0
       - 1000.0
-      max_discrepancy: 0.21180558366512403
+      max_discrepancy: 0.2043409641156546
       passed: false
       declared_sha256: 73f2486a26e73397a7e80adf1b9339f199d5533cced8fb6846654fccd7f68a4b
-      inputs_sha256: e7f77892799d3d48374ef85512feb9c26057483952f7380d141815013ad1bee2
+      inputs_sha256: 57b6d283268aa7ccb7ff563d3c0ca1d59470db9932a89763c87b681ebb6559e9
       points:
       - halo: centre
         v0_km_s: 233.0
         v_esc_km_s: 528.0
         mass_gev: 30.0
-        reference_cm2: 2.282083165003691e-47
-        full_cm2: 2.318049492572995e-47
-        ratio_cm2: 2.350432359769906e-47
-        discrepancy: 0.013969877390739516
+        reference_cm2: 2.227855749836485e-47
+        full_cm2: 2.2443724571513706e-47
+        ratio_cm2: 2.2945808144142086e-47
+        discrepancy: 0.02237077767678719
       - halo: centre
         v0_km_s: 233.0
         v_esc_km_s: 528.0
         mass_gev: 150.0
-        reference_cm2: 6.771547056502074e-47
-        full_cm2: 6.5857005001277655e-47
-        ratio_cm2: 6.689062594726626e-47
-        discrepancy: 0.01569492791189875
+        reference_cm2: 6.261931301593782e-47
+        full_cm2: 6.223179480640484e-47
+        ratio_cm2: 6.18565448792373e-47
+        discrepancy: 0.006029874734207796
       - halo: centre
         v0_km_s: 233.0
         v_esc_km_s: 528.0
         mass_gev: 1000.0
-        reference_cm2: 4.3079188890468315e-46
-        full_cm2: 4.1731206979973685e-46
-        ratio_cm2: 4.232598958588233e-46
-        discrepancy: 0.014252705563825963
+        reference_cm2: 3.9955938482329044e-46
+        full_cm2: 3.9369326708613775e-46
+        ratio_cm2: 3.9257346288416365e-46
+        discrepancy: 0.0028443570047873568
       - halo: v0_low
         v0_km_s: 177.0903
         v_esc_km_s: 528.0
         mass_gev: 30.0
-        reference_cm2: 2.282083165003691e-47
-        full_cm2: 3.129554359467581e-47
-        ratio_cm2: 3.7924114471863454e-47
-        discrepancy: 0.21180558366512403
+        reference_cm2: 2.227855749836485e-47
+        full_cm2: 3.0741254797275345e-47
+        ratio_cm2: 3.702295244067558e-47
+        discrepancy: 0.2043409641156546
       - halo: v0_low
         v0_km_s: 177.0903
         v_esc_km_s: 528.0
         mass_gev: 150.0
-        reference_cm2: 6.771547056502074e-47
-        full_cm2: 5.468131458726783e-47
-        ratio_cm2: 5.984654739112785e-47
-        discrepancy: 0.09446065521370461
+        reference_cm2: 6.261931301593782e-47
+        full_cm2: 5.108542517023927e-47
+        ratio_cm2: 5.534259236092549e-47
+        discrepancy: 0.08333428128471976
       - halo: v0_low
         v0_km_s: 177.0903
         v_esc_km_s: 528.0
         mass_gev: 1000.0
-        reference_cm2: 4.3079188890468315e-46
-        full_cm2: 3.3468461521071756e-46
-        ratio_cm2: 3.4719029513161848e-46
-        discrepancy: 0.03736556552809378
+        reference_cm2: 3.9955938482329044e-46
+        full_cm2: 3.133819536331189e-46
+        ratio_cm2: 3.2201892447910027e-46
+        discrepancy: 0.027560523973543027
       - halo: v0_high
         v0_km_s: 288.9097
         v_esc_km_s: 528.0
         mass_gev: 30.0
-        reference_cm2: 2.282083165003691e-47
-        full_cm2: 2.1795380121357333e-47
-        ratio_cm2: 1.8974866318562208e-47
-        discrepancy: 0.12940879154620932
+        reference_cm2: 2.227855749836485e-47
+        full_cm2: 2.103728699465024e-47
+        ratio_cm2: 1.8523980930431648e-47
+        discrepancy: 0.11946911523609116
       - halo: v0_high
         v0_km_s: 288.9097
         v_esc_km_s: 528.0
         mass_gev: 150.0
-        reference_cm2: 6.771547056502074e-47
-        full_cm2: 7.7246441108037605e-47
-        ratio_cm2: 7.487188774311009e-47
-        discrepancy: 0.03073997107007731
+        reference_cm2: 6.261931301593782e-47
+        full_cm2: 7.17265260966012e-47
+        ratio_cm2: 6.923714973195258e-47
+        discrepancy: 0.03470649563169892
       - halo: v0_high
         v0_km_s: 288.9097
         v_esc_km_s: 528.0
         mass_gev: 1000.0
-        reference_cm2: 4.3079188890468315e-46
-        full_cm2: 4.956124048019741e-46
-        ratio_cm2: 4.93561337897435e-46
-        discrepancy: 0.0041384494913088155
+        reference_cm2: 3.9955938482329044e-46
+        full_cm2: 4.615807582020682e-46
+        ratio_cm2: 4.577780353392244e-46
+        discrepancy: 0.008238477872552608
       - halo: v_esc_low
         v0_km_s: 233.0
         v_esc_km_s: 444.1355
         mass_gev: 30.0
-        reference_cm2: 2.282083165003691e-47
-        full_cm2: 2.300294059018892e-47
-        ratio_cm2: 2.4189311651033556e-47
-        discrepancy: 0.05157475654876231
+        reference_cm2: 2.227855749836485e-47
+        full_cm2: 2.2565000891889347e-47
+        ratio_cm2: 2.3614519344764823e-47
+        discrepancy: 0.046510897912382054
       - halo: v_esc_low
         v0_km_s: 233.0
         v_esc_km_s: 444.1355
         mass_gev: 150.0
-        reference_cm2: 6.771547056502074e-47
-        full_cm2: 6.56060380856938e-47
-        ratio_cm2: 6.600370521608527e-47
-        discrepancy: 0.006061441019682423
+        reference_cm2: 6.261931301593782e-47
+        full_cm2: 6.044372164333023e-47
+        ratio_cm2: 6.103637237769914e-47
+        discrepancy: 0.00980500072225965
       - halo: v_esc_low
         v0_km_s: 233.0
         v_esc_km_s: 444.1355
         mass_gev: 1000.0
-        reference_cm2: 4.3079188890468315e-46
-        full_cm2: 4.106255544956733e-46
-        ratio_cm2: 4.158013357470741e-46
-        discrepancy: 0.012604625296050331
+        reference_cm2: 3.9955938482329044e-46
+        full_cm2: 3.838390177004395e-46
+        ratio_cm2: 3.856556499757191e-46
+        discrepancy: 0.004732797322593463
       - halo: v_esc_high
         v0_km_s: 233.0
         v_esc_km_s: 611.8645
         mass_gev: 30.0
-        reference_cm2: 2.282083165003691e-47
-        full_cm2: 2.3035190350522435e-47
-        ratio_cm2: 2.3304041812506665e-47
-        discrepancy: 0.011671336676327249
+        reference_cm2: 2.227855749836485e-47
+        full_cm2: 2.2622948056398663e-47
+        ratio_cm2: 2.2750285503437763e-47
+        discrepancy: 0.005628684940691686
       - halo: v_esc_high
         v0_km_s: 233.0
         v_esc_km_s: 611.8645
         mass_gev: 150.0
-        reference_cm2: 6.771547056502074e-47
-        full_cm2: 6.726198309501545e-47
-        ratio_cm2: 6.721955033107167e-47
-        discrepancy: 0.0006308580566801725
+        reference_cm2: 6.261931301593782e-47
+        full_cm2: 6.218126634053298e-47
+        ratio_cm2: 6.216071494224097e-47
+        discrepancy: 0.0003305078764311853
       - halo: v_esc_high
         v0_km_s: 233.0
         v_esc_km_s: 611.8645
         mass_gev: 1000.0
-        reference_cm2: 4.3079188890468315e-46
-        full_cm2: 4.210220132410831e-46
-        ratio_cm2: 4.257897992380136e-46
-        discrepancy: 0.011324315230520687
+        reference_cm2: 3.9955938482329044e-46
+        full_cm2: 3.952712409092145e-46
+        ratio_cm2: 3.949199477272785e-46
+        discrepancy: 0.0008887395428210931
       - halo: both_low
         v0_km_s: 193.4659
         v_esc_km_s: 468.6988
         mass_gev: 30.0
-        reference_cm2: 2.282083165003691e-47
-        full_cm2: 2.7438263282792676e-47
-        ratio_cm2: 3.182264320842304e-47
-        discrepancy: 0.1597907229201323
+        reference_cm2: 2.227855749836485e-47
+        full_cm2: 2.6958648813658674e-47
+        ratio_cm2: 3.106646582126887e-47
+        discrepancy: 0.1523747364344521
       - halo: both_low
         v0_km_s: 193.4659
         v_esc_km_s: 468.6988
         mass_gev: 150.0
-        reference_cm2: 6.771547056502074e-47
-        full_cm2: 5.800421539183213e-47
-        ratio_cm2: 6.147839670615946e-47
-        discrepancy: 0.05989532469077341
+        reference_cm2: 6.261931301593782e-47
+        full_cm2: 5.404153991474959e-47
+        ratio_cm2: 5.685163131760952e-47
+        discrepancy: 0.051998729260728904
       - halo: both_low
         v0_km_s: 193.4659
         v_esc_km_s: 468.6988
         mass_gev: 1000.0
-        reference_cm2: 4.3079188890468315e-46
-        full_cm2: 3.593064726647231e-46
-        ratio_cm2: 3.6829513457657714e-46
-        discrepancy: 0.02501669910144244
+        reference_cm2: 3.9955938482329044e-46
+        full_cm2: 3.3544297195905346e-46
+        ratio_cm2: 3.415936585504927e-46
+        discrepancy: 0.018336012692464543
       - halo: both_high
         v0_km_s: 272.5341
         v_esc_km_s: 587.3012
         mass_gev: 30.0
-        reference_cm2: 2.282083165003691e-47
-        full_cm2: 2.1730810232984992e-47
-        ratio_cm2: 1.9658794191187758e-47
-        discrepancy: 0.09534923086540703
+        reference_cm2: 2.227855749836485e-47
+        full_cm2: 2.1440020555616807e-47
+        ratio_cm2: 1.9191657142617284e-47
+        discrepancy: 0.10486759595995354
       - halo: both_high
         v0_km_s: 272.5341
         v_esc_km_s: 587.3012
         mass_gev: 150.0
-        reference_cm2: 6.771547056502074e-47
-        full_cm2: 7.533924371789169e-47
-        ratio_cm2: 7.329618014846115e-47
-        discrepancy: 0.02711818527248311
+        reference_cm2: 6.261931301593782e-47
+        full_cm2: 7.005832451339403e-47
+        ratio_cm2: 6.77800273599509e-47
+        discrepancy: 0.03252000628430041
       - halo: both_high
         v0_km_s: 272.5341
         v_esc_km_s: 587.3012
         mass_gev: 1000.0
-        reference_cm2: 4.3079188890468315e-46
-        full_cm2: 4.831300192305675e-46
-        ratio_cm2: 4.79829375610043e-46
-        discrepancy: 0.006831791627812889
+        reference_cm2: 3.9955938482329044e-46
+        full_cm2: 4.493241104675455e-46
+        ratio_cm2: 4.450416432545979e-46
+        discrepancy: 0.009530909010183164
     SD-proton:
       masses_gev:
       - 25.0
       - 5000.0
-      max_discrepancy: 0.15594298173389998
+      max_discrepancy: 0.1668229834029067
       passed: false
       declared_sha256: 73f2486a26e73397a7e80adf1b9339f199d5533cced8fb6846654fccd7f68a4b
-      inputs_sha256: e7f77892799d3d48374ef85512feb9c26057483952f7380d141815013ad1bee2
+      inputs_sha256: 57b6d283268aa7ccb7ff563d3c0ca1d59470db9932a89763c87b681ebb6559e9
       points:
       - halo: centre
         v0_km_s: 233.0
         v_esc_km_s: 528.0
         mass_gev: 25.0
-        reference_cm2: 1.2121542229033502e-40
-        full_cm2: 1.2558861424281619e-40
-        ratio_cm2: 1.2647375183127776e-40
-        discrepancy: 0.007047912693345149
+        reference_cm2: 1.2037271853242733e-40
+        full_cm2: 1.2230923821119822e-40
+        ratio_cm2: 1.2559449155291465e-40
+        discrepancy: 0.026860222414627488
       - halo: centre
         v0_km_s: 233.0
         v_esc_km_s: 528.0
         mass_gev: 200.0
-        reference_cm2: 4.441182691393364e-40
-        full_cm2: 4.3700846710560785e-40
-        ratio_cm2: 4.390040915409213e-40
-        discrepancy: 0.004566557825597339
+        reference_cm2: 4.131989513536055e-40
+        full_cm2: 4.0481637921123396e-40
+        ratio_cm2: 4.084408205412965e-40
+        discrepancy: 0.008953297139618233
       - halo: centre
         v0_km_s: 233.0
         v_esc_km_s: 528.0
         mass_gev: 5000.0
-        reference_cm2: 1.0535037645161878e-38
-        full_cm2: 1.0403378747812145e-38
-        ratio_cm2: 1.0356279090831729e-38
-        discrepancy: 0.004527342330040707
+        reference_cm2: 9.852184292001364e-39
+        full_cm2: 9.62410519648937e-39
+        ratio_cm2: 9.685012395673004e-39
+        discrepancy: 0.0063286090436596165
       - halo: v0_low
         v0_km_s: 177.0903
         v_esc_km_s: 528.0
         mass_gev: 25.0
-        reference_cm2: 1.2121542229033502e-40
-        full_cm2: 2.0788976281845884e-40
-        ratio_cm2: 2.403087123043226e-40
-        discrepancy: 0.15594298173389998
+        reference_cm2: 1.2037271853242733e-40
+        full_cm2: 2.045195042385262e-40
+        ratio_cm2: 2.3863805809968056e-40
+        discrepancy: 0.1668229834029067
       - halo: v0_low
         v0_km_s: 177.0903
         v_esc_km_s: 528.0
         mass_gev: 200.0
-        reference_cm2: 4.441182691393364e-40
-        full_cm2: 3.6326133439912274e-40
-        ratio_cm2: 3.966019026217435e-40
-        discrepancy: 0.0917812193741181
+        reference_cm2: 4.131989513536055e-40
+        full_cm2: 3.389280677770577e-40
+        ratio_cm2: 3.689906532909038e-40
+        discrepancy: 0.08869901425107352
       - halo: v0_low
         v0_km_s: 177.0903
         v_esc_km_s: 528.0
         mass_gev: 5000.0
-        reference_cm2: 1.0535037645161878e-38
-        full_cm2: 8.268521424230312e-39
-        ratio_cm2: 8.567685946845894e-39
-        discrepancy: 0.03618113895658559
+        reference_cm2: 9.852184292001364e-39
+        full_cm2: 7.730732940727977e-39
+        ratio_cm2: 8.012351141723795e-39
+        discrepancy: 0.03642839600785641
       - halo: v0_high
         v0_km_s: 288.9097
         v_esc_km_s: 528.0
         mass_gev: 25.0
-        reference_cm2: 1.2121542229033502e-40
-        full_cm2: 1.060810885830105e-40
-        ratio_cm2: 9.242818325483501e-41
-        discrepancy: 0.12870253794098108
+        reference_cm2: 1.2037271853242733e-40
+        full_cm2: 1.0417276231639895e-40
+        ratio_cm2: 9.178561174129552e-41
+        discrepancy: 0.11890968713568839
       - halo: v0_high
         v0_km_s: 288.9097
         v_esc_km_s: 528.0
         mass_gev: 200.0
-        reference_cm2: 4.441182691393364e-40
-        full_cm2: 5.070159559286481e-40
-        ratio_cm2: 4.8883099117181505e-40
-        discrepancy: 0.03586665181675708
+        reference_cm2: 4.131989513536055e-40
+        full_cm2: 4.7511571786435205e-40
+        ratio_cm2: 4.547987934222258e-40
+        discrepancy: 0.042762054965158613
       - halo: v0_high
         v0_km_s: 288.9097
         v_esc_km_s: 528.0
         mass_gev: 5000.0
-        reference_cm2: 1.0535037645161878e-38
-        full_cm2: 1.2179716090883673e-38
-        ratio_cm2: 1.2028097504979122e-38
-        discrepancy: 0.01244844992881522
+        reference_cm2: 9.852184292001364e-39
+        full_cm2: 1.1378515095326442e-38
+        ratio_cm2: 1.1248467949769269e-38
+        discrepancy: 0.011429184253627933
       - halo: v_esc_low
         v0_km_s: 233.0
         v_esc_km_s: 444.1355
         mass_gev: 25.0
-        reference_cm2: 1.2121542229033502e-40
-        full_cm2: 1.2491413862532034e-40
-        ratio_cm2: 1.3259575968497878e-40
-        discrepancy: 0.06149520898270322
+        reference_cm2: 1.2037271853242733e-40
+        full_cm2: 1.2305586653013635e-40
+        ratio_cm2: 1.31673938493765e-40
+        discrepancy: 0.07003381640092798
       - halo: v_esc_low
         v0_km_s: 233.0
         v_esc_km_s: 444.1355
         mass_gev: 200.0
-        reference_cm2: 4.441182691393364e-40
-        full_cm2: 4.281878003927452e-40
-        ratio_cm2: 4.334240331398162e-40
-        discrepancy: 0.012228822825564256
+        reference_cm2: 4.131989513536055e-40
+        full_cm2: 4.006087536606289e-40
+        ratio_cm2: 4.0324924334205915e-40
+        discrepancy: 0.006591193171148424
       - halo: v_esc_low
         v0_km_s: 233.0
         v_esc_km_s: 444.1355
         mass_gev: 5000.0
-        reference_cm2: 1.0535037645161878e-38
-        full_cm2: 1.0131322419392788e-38
-        ratio_cm2: 1.0178121965684898e-38
-        discrepancy: 0.00461929295651764
+        reference_cm2: 9.852184292001364e-39
+        full_cm2: 9.504511895089453e-39
+        ratio_cm2: 9.518402945474618e-39
+        discrepancy: 0.0014615217002718062
       - halo: v_esc_high
         v0_km_s: 233.0
         v_esc_km_s: 611.8645
         mass_gev: 25.0
-        reference_cm2: 1.2121542229033502e-40
-        full_cm2: 1.256814431481232e-40
-        ratio_cm2: 1.2452772024755692e-40
-        discrepancy: 0.009179739440185686
+        reference_cm2: 1.2037271853242733e-40
+        full_cm2: 1.2294153998459798e-40
+        ratio_cm2: 1.236619890078064e-40
+        discrepancy: 0.005860094344829925
       - halo: v_esc_high
         v0_km_s: 233.0
         v_esc_km_s: 611.8645
         mass_gev: 200.0
-        reference_cm2: 4.441182691393364e-40
-        full_cm2: 4.407055874802943e-40
-        ratio_cm2: 4.410948374300362e-40
-        discrepancy: 0.0008832426018636763
+        reference_cm2: 4.131989513536055e-40
+        full_cm2: 4.100809871112927e-40
+        ratio_cm2: 4.103860096248334e-40
+        discrepancy: 0.0007438104255681477
       - halo: v_esc_high
         v0_km_s: 233.0
         v_esc_km_s: 611.8645
         mass_gev: 5000.0
-        reference_cm2: 1.0535037645161878e-38
-        full_cm2: 1.034316161880185e-38
-        ratio_cm2: 1.0417167169840156e-38
-        discrepancy: 0.007155022203634287
+        reference_cm2: 9.852184292001364e-39
+        full_cm2: 9.695308498851307e-39
+        ratio_cm2: 9.741953869997251e-39
+        discrepancy: 0.004811128098860529
       - halo: both_low
         v0_km_s: 193.4659
         v_esc_km_s: 468.6988
         mass_gev: 25.0
-        reference_cm2: 1.2121542229033502e-40
-        full_cm2: 1.6988735380341598e-40
-        ratio_cm2: 1.9124786912455935e-40
-        discrepancy: 0.1257334041818119
+        reference_cm2: 1.2037271853242733e-40
+        full_cm2: 1.683366017973741e-40
+        ratio_cm2: 1.899182916256081e-40
+        discrepancy: 0.1282055690669801
       - halo: both_low
         v0_km_s: 193.4659
         v_esc_km_s: 468.6988
         mass_gev: 200.0
-        reference_cm2: 4.441182691393364e-40
-        full_cm2: 3.841186195412601e-40
-        ratio_cm2: 4.060695559284298e-40
-        discrepancy: 0.057146244077896924
+        reference_cm2: 4.131989513536055e-40
+        full_cm2: 3.571553107022191e-40
+        ratio_cm2: 3.777991727550624e-40
+        discrepancy: 0.05780079823607975
       - halo: both_low
         v0_km_s: 193.4659
         v_esc_km_s: 468.6988
         mass_gev: 5000.0
-        reference_cm2: 1.0535037645161878e-38
-        full_cm2: 8.81600323943131e-39
-        ratio_cm2: 9.059815900999956e-39
-        discrepancy: 0.02765569101405796
+        reference_cm2: 9.852184292001364e-39
+        full_cm2: 8.254718478982632e-39
+        ratio_cm2: 8.47258253028145e-39
+        discrepancy: 0.026392668854004153
       - halo: both_high
         v0_km_s: 272.5341
         v_esc_km_s: 587.3012
         mass_gev: 25.0
-        reference_cm2: 1.2121542229033502e-40
-        full_cm2: 1.1013783849809632e-40
-        ratio_cm2: 9.71632913769129e-41
-        discrepancy: 0.11780281234961476
+        reference_cm2: 1.2037271853242733e-40
+        full_cm2: 1.0676396668310226e-40
+        ratio_cm2: 9.648780083926593e-41
+        discrepancy: 0.09625125557893643
       - halo: both_high
         v0_km_s: 272.5341
         v_esc_km_s: 587.3012
         mass_gev: 200.0
-        reference_cm2: 4.441182691393364e-40
-        full_cm2: 4.914915754467083e-40
-        ratio_cm2: 4.789647879424916e-40
-        discrepancy: 0.025487288348393977
+        reference_cm2: 4.131989513536055e-40
+        full_cm2: 4.577911791118251e-40
+        ratio_cm2: 4.456194709050542e-40
+        discrepancy: 0.02658790462145988
       - halo: both_high
         v0_km_s: 272.5341
         v_esc_km_s: 587.3012
         mass_gev: 5000.0
-        reference_cm2: 1.0535037645161878e-38
-        full_cm2: 1.183909366341745e-38
-        ratio_cm2: 1.1701479036613776e-38
-        discrepancy: 0.011623746776233568
+        reference_cm2: 9.852184292001364e-39
+        full_cm2: 1.111129030659648e-38
+        ratio_cm2: 1.0943020029041201e-38
+        discrepancy: 0.01514408074239415
     SD-neutron:
       masses_gev:
       - 25.0
       - 5000.0
-      max_discrepancy: 0.12630704424681016
+      max_discrepancy: 0.13540469216886541
       passed: true
       declared_sha256: 73f2486a26e73397a7e80adf1b9339f199d5533cced8fb6846654fccd7f68a4b
-      inputs_sha256: e7f77892799d3d48374ef85512feb9c26057483952f7380d141815013ad1bee2
+      inputs_sha256: 57b6d283268aa7ccb7ff563d3c0ca1d59470db9932a89763c87b681ebb6559e9
       points:
       - halo: centre
         v0_km_s: 233.0
         v_esc_km_s: 528.0
         mass_gev: 25.0
-        reference_cm2: 4.065045124604599e-42
-        full_cm2: 4.1416964636910613e-42
-        ratio_cm2: 4.2251982711883425e-42
-        discrepancy: 0.02016125716341488
+        reference_cm2: 3.9740077323069284e-42
+        full_cm2: 4.0905042597103876e-42
+        ratio_cm2: 4.130574221329356e-42
+        discrepancy: 0.0097958488916976
       - halo: centre
         v0_km_s: 233.0
         v_esc_km_s: 528.0
         mass_gev: 200.0
-        reference_cm2: 1.5561001472505154e-41
-        full_cm2: 1.5283243249273838e-41
-        ratio_cm2: 1.535875279769973e-41
-        discrepancy: 0.004940675692607366
+        reference_cm2: 1.447891027987967e-41
+        full_cm2: 1.4113593842026135e-41
+        ratio_cm2: 1.4290725706932588e-41
+        discrepancy: 0.012550443699109959
       - halo: centre
         v0_km_s: 233.0
         v_esc_km_s: 528.0
         mass_gev: 5000.0
-        reference_cm2: 3.7608919699568746e-40
-        full_cm2: 3.6542763199621317e-40
-        ratio_cm2: 3.694851434659757e-40
-        discrepancy: 0.011103461026189088
+        reference_cm2: 3.4635046734959526e-40
+        full_cm2: 3.37471597116503e-40
+        ratio_cm2: 3.4026862015831944e-40
+        discrepancy: 0.00828817318469266
       - halo: v0_low
         v0_km_s: 177.0903
         v_esc_km_s: 528.0
         mass_gev: 25.0
-        reference_cm2: 4.065045124604599e-42
-        full_cm2: 6.856960981351113e-42
-        ratio_cm2: 7.723043455421279e-42
-        discrepancy: 0.12630704424681016
+        reference_cm2: 3.9740077323069284e-42
+        full_cm2: 6.64968588435022e-42
+        ratio_cm2: 7.550084554540311e-42
+        discrepancy: 0.13540469216886541
       - halo: v0_low
         v0_km_s: 177.0903
         v_esc_km_s: 528.0
         mass_gev: 200.0
-        reference_cm2: 1.5561001472505154e-41
-        full_cm2: 1.2276240151101878e-41
-        ratio_cm2: 1.3545494411272697e-41
-        discrepancy: 0.10339112338535461
+        reference_cm2: 1.447891027987967e-41
+        full_cm2: 1.1489287316782671e-41
+        ratio_cm2: 1.2603558879160945e-41
+        discrepancy: 0.09698352314252179
       - halo: v0_low
         v0_km_s: 177.0903
         v_esc_km_s: 528.0
         mass_gev: 5000.0
-        reference_cm2: 3.7608919699568746e-40
-        full_cm2: 2.896970340261922e-40
-        ratio_cm2: 3.0265720829278037e-40
-        discrepancy: 0.0447369932873265
+        reference_cm2: 3.4635046734959526e-40
+        full_cm2: 2.72252219317447e-40
+        ratio_cm2: 2.787250109184346e-40
+        discrepancy: 0.023774981953187613
       - halo: v0_high
         v0_km_s: 288.9097
         v_esc_km_s: 528.0
         mass_gev: 25.0
-        reference_cm2: 4.065045124604599e-42
-        full_cm2: 3.540417701130314e-42
-        ratio_cm2: 3.1833013192357486e-42
-        discrepancy: 0.10086843193122441
+        reference_cm2: 3.9740077323069284e-42
+        full_cm2: 3.479602716178209e-42
+        ratio_cm2: 3.1120107327556916e-42
+        discrepancy: 0.10564194059092435
       - halo: v0_high
         v0_km_s: 288.9097
         v_esc_km_s: 528.0
         mass_gev: 200.0
-        reference_cm2: 1.5561001472505154e-41
-        full_cm2: 1.7722218119422893e-41
-        ratio_cm2: 1.7297244973800185e-41
-        discrepancy: 0.0239796814799923
+        reference_cm2: 1.447891027987967e-41
+        full_cm2: 1.662130707807258e-41
+        ratio_cm2: 1.6094417734441192e-41
+        discrepancy: 0.031699633558090023
       - halo: v0_high
         v0_km_s: 288.9097
         v_esc_km_s: 528.0
         mass_gev: 5000.0
-        reference_cm2: 3.7608919699568746e-40
-        full_cm2: 4.342888155593461e-40
-        ratio_cm2: 4.311019125288993e-40
-        discrepancy: 0.007338211154119256
+        reference_cm2: 3.4635046734959526e-40
+        full_cm2: 4.050834968461383e-40
+        ratio_cm2: 3.970131289929095e-40
+        discrepancy: 0.019922726835485238
       - halo: v_esc_low
         v0_km_s: 233.0
         v_esc_km_s: 444.1355
         mass_gev: 25.0
-        reference_cm2: 4.065045124604599e-42
-        full_cm2: 4.207265830079347e-42
-        ratio_cm2: 4.4015493568298283e-42
-        discrepancy: 0.0461780963212437
+        reference_cm2: 3.9740077323069284e-42
+        full_cm2: 4.129309127655597e-42
+        ratio_cm2: 4.302975893748221e-42
+        discrepancy: 0.04205709980139538
       - halo: v_esc_low
         v0_km_s: 233.0
         v_esc_km_s: 444.1355
         mass_gev: 200.0
-        reference_cm2: 1.5561001472505154e-41
-        full_cm2: 1.502784894763207e-41
-        ratio_cm2: 1.5144666111891053e-41
-        discrepancy: 0.007773378922429908
+        reference_cm2: 1.447891027987967e-41
+        full_cm2: 1.3921030287695628e-41
+        ratio_cm2: 1.4091526322405984e-41
+        discrepancy: 0.012247371867371903
       - halo: v_esc_low
         v0_km_s: 233.0
         v_esc_km_s: 444.1355
         mass_gev: 5000.0
-        reference_cm2: 3.7608919699568746e-40
-        full_cm2: 3.6153276233518263e-40
-        ratio_cm2: 3.6295453325049307e-40
-        discrepancy: 0.003932619843709517
+        reference_cm2: 3.4635046734959526e-40
+        full_cm2: 3.354690611906165e-40
+        ratio_cm2: 3.3425440885345074e-40
+        discrepancy: 0.003620758149365022
       - halo: v_esc_high
         v0_km_s: 233.0
         v_esc_km_s: 611.8645
         mass_gev: 25.0
-        reference_cm2: 4.065045124604599e-42
-        full_cm2: 4.138917516371429e-42
-        ratio_cm2: 4.1706719311955356e-42
-        discrepancy: 0.007672154542462506
+        reference_cm2: 3.9740077323069284e-42
+        full_cm2: 4.047129059216271e-42
+        ratio_cm2: 4.077269008200416e-42
+        discrepancy: 0.00744724187026069
       - halo: v_esc_high
         v0_km_s: 233.0
         v_esc_km_s: 611.8645
         mass_gev: 200.0
-        reference_cm2: 1.5561001472505154e-41
-        full_cm2: 1.5193309330086812e-41
-        ratio_cm2: 1.54366840003872e-41
-        discrepancy: 0.016018542439496075
+        reference_cm2: 1.447891027987967e-41
+        full_cm2: 1.4293229232437975e-41
+        ratio_cm2: 1.4363237678203122e-41
+        discrepancy: 0.0048980146212351805
       - halo: v_esc_high
         v0_km_s: 233.0
         v_esc_km_s: 611.8645
         mass_gev: 5000.0
-        reference_cm2: 3.7608919699568746e-40
-        full_cm2: 3.6799757078963424e-40
-        ratio_cm2: 3.7169821846076786e-40
-        discrepancy: 0.0100561741839571
+        reference_cm2: 3.4635046734959526e-40
+        full_cm2: 3.4221482040337174e-40
+        ratio_cm2: 3.4230669932902945e-40
+        discrepancy: 0.00026848318710870345
       - halo: both_low
         v0_km_s: 193.4659
         v_esc_km_s: 468.6988
         mass_gev: 25.0
-        reference_cm2: 4.065045124604599e-42
-        full_cm2: 5.557058937947582e-42
-        ratio_cm2: 6.212147352628193e-42
-        discrepancy: 0.11788401418728855
+        reference_cm2: 3.9740077323069284e-42
+        full_cm2: 5.430563937815313e-42
+        ratio_cm2: 6.073025232647506e-42
+        discrepancy: 0.1183047105584123
       - halo: both_low
         v0_km_s: 193.4659
         v_esc_km_s: 468.6988
         mass_gev: 200.0
-        reference_cm2: 1.5561001472505154e-41
-        full_cm2: 1.3166616578507096e-41
-        ratio_cm2: 1.3992140966879463e-41
-        discrepancy: 0.06269829332768251
+        reference_cm2: 1.447891027987967e-41
+        full_cm2: 1.235559041274561e-41
+        ratio_cm2: 1.3019146231740672e-41
+        discrepancy: 0.05370490578180398
       - halo: both_low
         v0_km_s: 193.4659
         v_esc_km_s: 468.6988
         mass_gev: 5000.0
-        reference_cm2: 3.7608919699568746e-40
-        full_cm2: 3.16261761406252e-40
-        ratio_cm2: 3.212319968523016e-40
-        discrepancy: 0.015715575047547725
+        reference_cm2: 3.4635046734959526e-40
+        full_cm2: 2.8855180289577414e-40
+        ratio_cm2: 2.958310239331712e-40
+        discrepancy: 0.025226739061569248
       - halo: both_high
         v0_km_s: 272.5341
         v_esc_km_s: 587.3012
         mass_gev: 25.0
-        reference_cm2: 4.065045124604599e-42
-        full_cm2: 3.6497436171386644e-42
-        ratio_cm2: 3.332489400734635e-42
-        discrepancy: 0.08692506917862675
+        reference_cm2: 3.9740077323069284e-42
+        full_cm2: 3.528567204426724e-42
+        ratio_cm2: 3.257857721232179e-42
+        discrepancy: 0.0767193785780611
       - halo: both_high
         v0_km_s: 272.5341
         v_esc_km_s: 587.3012
         mass_gev: 200.0
-        reference_cm2: 1.5561001472505154e-41
-        full_cm2: 1.7313421495274357e-41
-        ratio_cm2: 1.6915858412575409e-41
-        discrepancy: 0.022962710334722858
+        reference_cm2: 1.447891027987967e-41
+        full_cm2: 1.6129816274332098e-41
+        ratio_cm2: 1.5739552283674265e-41
+        discrepancy: 0.024195191316523146
       - halo: both_high
         v0_km_s: 272.5341
         v_esc_km_s: 587.3012
         mass_gev: 5000.0
-        reference_cm2: 3.7608919699568746e-40
-        full_cm2: 4.235839177566612e-40
-        ratio_cm2: 4.190664815283498e-40
-        discrepancy: 0.010664796369598162
+        reference_cm2: 3.4635046734959526e-40
+        full_cm2: 3.920294168536711e-40
+        ratio_cm2: 3.8592938294252266e-40
+        discrepancy: 0.015560143318085196
   PandaX-4T Run0+Run1:
     SI:
       masses_gev:
@@ -1253,7 +1253,7 @@ modules:
       max_discrepancy: 0.012610469704589455
       passed: true
       declared_sha256: 73f2486a26e73397a7e80adf1b9339f199d5533cced8fb6846654fccd7f68a4b
-      inputs_sha256: c23a9e8c5c9ac2308c70b6f699f42ed89a345675943dfb178202e1b68cfe37c3
+      inputs_sha256: df637894567c70648207a05d83ffba790c2ad4727694c63586f6806f9d06bb41
       points:
       - halo: centre
         v0_km_s: 233.0
@@ -1430,7 +1430,7 @@ modules:
       max_discrepancy: 0.05655465043715624
       passed: true
       declared_sha256: 73f2486a26e73397a7e80adf1b9339f199d5533cced8fb6846654fccd7f68a4b
-      inputs_sha256: c23a9e8c5c9ac2308c70b6f699f42ed89a345675943dfb178202e1b68cfe37c3
+      inputs_sha256: df637894567c70648207a05d83ffba790c2ad4727694c63586f6806f9d06bb41
       points:
       - halo: centre
         v0_km_s: 233.0
@@ -1607,7 +1607,7 @@ modules:
       max_discrepancy: 0.029845024751204763
       passed: true
       declared_sha256: 73f2486a26e73397a7e80adf1b9339f199d5533cced8fb6846654fccd7f68a4b
-      inputs_sha256: c23a9e8c5c9ac2308c70b6f699f42ed89a345675943dfb178202e1b68cfe37c3
+      inputs_sha256: df637894567c70648207a05d83ffba790c2ad4727694c63586f6806f9d06bb41
       points:
       - halo: centre
         v0_km_s: 233.0

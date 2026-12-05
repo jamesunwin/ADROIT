@@ -41,8 +41,12 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 ENV_PREFIX = "ADROIT_"
 
 
-# a variable whose name says it holds a credential: never given to a program ADROIT starts
-CREDENTIAL = re.compile(r"API_KEY|(^|_)TOKEN$|SECRET|PASSWORD|CREDENTIAL", re.I)
+# a variable whose name says it holds a credential: never given to a program ADROIT starts (AL4-14 c: a name ending
+# in KEY, an access key and a provider's custom headers too: OPENAI_ADMIN_KEY, AWS_ACCESS_KEY_ID, AZURE_OPENAI_KEY,
+# ANTHROPIC_CUSTOM_HEADERS)
+CREDENTIAL = re.compile(r"API_KEY|(^|_)KEY$|ACCESS_KEY|(^|_)TOKEN$|SECRET|PASSWORD|CREDENTIAL|HEADERS", re.I)
+# the names (never the values) ``scrub`` removed from this process's environment, said by ``adroit setup``
+SCRUBBED: list[str] = []
 # the providers' keys and endpoints: read once into the settings, then kept out of the environment
 PROVIDER_VARIABLES = ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_BASE_URL", "OPENAI_BASE_URL")
 
@@ -177,6 +181,8 @@ def scrub() -> None:
     limit tables fingerprint). The settings have read them first."""
     for name in [n for n in os.environ if CREDENTIAL.search(n) or n in PROVIDER_VARIABLES]:
         os.environ.pop(name, None)
+        if name not in SCRUBBED:
+            SCRUBBED.append(name)                  # said, not silently removed (AL4-14 c)
 
 
 def child_environment(extra: dict[str, str] | None = None) -> dict[str, str]:

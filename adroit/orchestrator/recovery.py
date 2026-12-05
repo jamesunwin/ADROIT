@@ -27,12 +27,27 @@ from pydantic import Field
 
 from adroit.core.state import StrictModel
 
-Kind = Literal['running', 'completed', 'budget', 'dependency', 'input', 'interrupted', 'failed']
+Kind = Literal['running', 'completed', 'budget', 'dependency', 'provider', 'input', 'interrupted', 'failed']
 # every target is a served page: a native fit's form is withdrawn (OR-03), so it is offered none (MF-05: a 404)
 FORMS = {'track1': '/new/track1', 'signal': '/new/track2', 'single-idea': '/new/single',
          'idea': '/new/track1', 'lagrangian': '/new/track1'}
 DEPENDENCY = re.compile(r'not in the tools|backend unavailable|not installed|No module named|FileNotFoundError|'
                         r'adroit setup|pdftoppm|command not found|is not on this machine', re.I)
+# a live call that did not complete: a timeout, a dropped connection, a rate limit or an overloaded service (OB-02).
+# The client libraries' exception names say so alone; a bare status number or a generic word ("timed out", 429) only
+# beside a provider's or HTTP's own words (B2-14: "Working on point 429 of 500" had been read as a rate limit, and
+# displaced the run's missing-data error)
+PROVIDER = re.compile(r'APITimeoutError|APIConnectionError|RateLimitError|OverloadedError|InternalServerError|'
+                      r'ReadTimeout|ConnectTimeout|ConnectError|RemoteProtocolError|rate_limit_error|'
+                      r'overloaded_error')
+PROVIDER_WORDS = re.compile(r'\b429\b|\b529\b|timed out|rate limit|overloaded', re.I)
+PROVIDER_CONTEXT = re.compile(r'\bHTTP\b|status(?: code)?:? *\d{3}|Error code|anthropic|openai|\bAPI\b|'
+                              r'api\.[a-z]+\.com|language[- ]model|provider', re.I)
+
+
+def provider_line(line: str) -> bool:
+    """Whether a log line says a live language-model call did not complete (``PROVIDER``; B2-14)."""
+    return bool(PROVIDER.search(line)) or bool(PROVIDER_WORDS.search(line) and PROVIDER_CONTEXT.search(line))
 RAISE_CAP = re.compile(r'adroit \S+ raise-cap \S+ --budget [0-9.]+ --confirmed')
 RECENT = timedelta(days=7)
 SEEN = '.activity_seen.json'           # in the runs folder: what the Activity page last showed as needing attention
@@ -77,9 +92,24 @@ def diagnose(job, lines: list[str], folder: Path, unreadable: str = '') -> Diagn
     return found.model_copy(update={'summary': summary, 'log_unreadable': unreadable})
 
 
+def form_for(job) -> str:
+    """The form to run ``job`` again, filled from its request where the form can be (OB-02: it had opened empty): a
+    Track 1 run's model file or saved model; another form as it opens."""
+    from urllib.parse import urlencode
+    form = FORMS.get(job.kind, '')
+    command = list(getattr(job, 'command', []) or [])
+    if form and job.kind == 'track1' and len(command) > 1:
+        source = str(command[1])
+        if source.startswith('catalog:'):
+            return f'{form}?' + urlencode({'catalog': source})
+        if source.endswith(('.yaml', '.yml')) and Path(source).is_file():
+            return f'{form}?' + urlencode({'model': source})
+    return form
+
+
 def _diagnose(job, lines: list[str], folder: Path) -> Diagnosis:
     """``diagnose`` from the job's record and its log's own lines."""
-    form = FORMS.get(job.kind, '')
+    form = form_for(job)
     again = [Action(label='open the form again', target=form, kind='page')] if form else []
     if job.status == 'running':
         return Diagnosis(kind='running', summary='running')
@@ -87,6 +117,9 @@ def _diagnose(job, lines: list[str], folder: Path) -> Diagnosis:
     if left:
         return Diagnosis(kind='interrupted', summary=left[:1].lower() + left[1:],
                          actions=[Action(label='cancel its calculation', kind='cancel')])
+    held = _unresolved(job)
+    if held:                  # resumed only once they have ended; never signalled here (IR-01)
+        return Diagnosis(kind='interrupted', summary=f'{held}; it can be resumed once they have ended')
     if job.status == 'completed':
         study = (folder / 'study.json').exists()
         return Diagnosis(kind='completed', summary='completed', actions=[
@@ -98,10 +131,17 @@ def _diagnose(job, lines: list[str], folder: Path) -> Diagnosis:
                          actions=[Action(label='raise the cap (recorded), then run again', target=c, kind='command')
                                   for c in commands] or again,
                          evidence=[line for line in lines if 'cap' in line.lower()][-3:])
-    resumable = job.kind == 'track1' and (folder / '.track1-checkpoint' / 'manifest.json').exists()
+    from adroit.ui.engine import RESUMABLE                # Explain a signal's Track 1 plane too (OB-05)
+    resumable = job.kind in RESUMABLE and (folder / '.track1-checkpoint' / 'manifest.json').exists()
     resume = [Action(label='resume from the completed checkpoints', kind='resume')] if resumable else again
     if job.status == 'cancelled':
         return Diagnosis(kind='interrupted', summary='cancelled', actions=resume)
+    provider = [line for line in lines if provider_line(line)]
+    if provider and job.returncode not in (None, 2):     # its own kind, never an input's fault (OB-02)
+        return Diagnosis(kind='provider', summary='a live language-model call did not complete (a timeout, a dropped '
+                         'connection or a rate limit): the inputs are not at fault; the paid ledger says whether it '
+                         'was billed. Run it again, later if the provider is busy', actions=resume,
+                         evidence=provider[-3:])
     hits = [line for line in lines if DEPENDENCY.search(line)]
     if hits:
         name = _tool(lines)
@@ -126,6 +166,12 @@ def _left_running(job) -> str:
     """``engine.left_running``: "" for a job record that names no calculation."""
     from adroit.ui import engine
     return engine.left_running(job) if getattr(job, 'calculation', 0) else ''
+
+
+def _unresolved(job) -> str:
+    """``engine.unresolved``: "" for a job record that names no calculation."""
+    from adroit.ui import engine
+    return engine.unresolved(job) if getattr(job, 'calculation', 0) else ''
 
 
 def recent(job, now: datetime | None = None) -> bool:

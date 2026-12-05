@@ -331,6 +331,30 @@ FENCE.install()
 
 
 @pytest.fixture(autouse=True)
+def _no_project_credentials(request, monkeypatch):
+    """No test is given a credential of the person running it: not from the checkout's own ``.env``, nor from the
+    settings read from it or from their environment before the test began. The 1.0.2 release checks, run in the
+    owner's checkout: a journey that removes the key from the settings and the environment, to show a paid step
+    refused without one, was still given the real key (by the settings' copy ``_ledgers_outside_the_repository``
+    makes, and again by ``.env`` through ``config.variable``) and reached for the provider; the fence refused it.
+    A test that needs a key sets one. The ``.env``'s other lines (folders, workers) are read as before. A test marked
+    ``live`` is exempt."""
+    if request.node.get_closest_marker("live"):
+        yield
+        return
+    from pydantic import SecretStr
+
+    from adroit.core import config
+    real = config.dotenv_file
+    monkeypatch.setattr(config, "dotenv_file", lambda: {
+        k: v for k, v in real().items() if k not in config.PROVIDER_VARIABLES and not config.CREDENTIAL.search(k)})
+    settings = config.get_settings()
+    monkeypatch.setattr(settings, "anthropic_api_key", SecretStr(""))
+    monkeypatch.setattr(settings, "openai_api_key", SecretStr(""))
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _no_network(request):
     """The fence for one test (``_Fence``): its attempts, and its child processes', fail it, naming each host and
     where the call came from; the list is the test's own, which a test asking for the fixture by name may inspect. A
@@ -362,12 +386,41 @@ def pytest_sessionfinish(session, exitstatus) -> None:
 
 
 @pytest.fixture(autouse=True)
-def _ledgers_outside_the_repository(tmp_path_factory, monkeypatch):
+def _ledgers_outside_the_repository(tmp_path_factory, monkeypatch, _no_project_credentials):
     """A budgeted client made without a ``ledger_path`` journals under the settings' ``runs/budgets``: in a test,
-    a temporary folder, so that no test's ledger sits among the paid runs' (the audit's AG-8, G12)."""
+    a temporary folder, so that no test's ledger sits among the paid runs' (the audit's AG-8, G12). Its copy of the
+    settings is made after ``_no_project_credentials``, so it holds no key of the person running the tests."""
     from adroit.agents import llm
     settings = llm.get_settings().model_copy(update={"runs_dir": tmp_path_factory.getbasetemp() / "runs"})
     monkeypatch.setattr(llm, "get_settings", lambda: settings)
+
+
+@pytest.fixture(autouse=True)
+def private_test_catalog(tmp_path, monkeypatch):
+    """Every test's own model and experimental library, whatever the order of the modules it runs among (CC5-01: kept
+    in tests/ui/conftest.py, it had been dropped for UI modules after a file directly under tests/, which then wrote to
+    the checkout's own libraries)."""
+    from adroit.core.config import get_settings
+    monkeypatch.setattr(get_settings(), "model_library_dir", tmp_path / "model_library")
+    monkeypatch.setattr(get_settings(), "experimental_library_dir", tmp_path / "experimental_library")
+
+
+def _projects_state() -> dict[str, int]:
+    folder = Path(__file__).resolve().parents[1] / "projects"
+    if not folder.is_dir():
+        return {}
+    return {str(p): p.stat().st_mtime_ns for p in folder.rglob("*") if p.is_file()}
+
+
+@pytest.fixture(autouse=True)
+def _no_write_under_the_checkouts_projects():
+    """A test that writes under the checkout's ``projects/`` (the researcher's libraries) fails, naming what changed
+    (CC5-01)."""
+    before = _projects_state()
+    yield
+    after = _projects_state()
+    changed = sorted(k for k in after.keys() | before.keys() if before.get(k) != after.get(k))
+    assert not changed, f"the test wrote under the checkout's projects/: {changed[:5]}"
 
 
 @pytest.fixture(autouse=True)

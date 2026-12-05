@@ -2,7 +2,7 @@
 
 Halo phase 1 (`docs/halo_phase_1_shared_configuration.md`), written at `5eb3b37`; every row updated for SHM++ in halo phase
 2 (`docs/halo_phase_2_shmplusplus.md`, the specification `docs/halo_shmplusplus.md`). One row
-per consumer: every curated record (`adroit/constraints/data/records.yaml`, 48), every registered experiment module
+per consumer: every curated record (`adroit/constraints/data/records.yaml`, 49), every registered experiment module
 (7 limit-setting, 3 searches with events), the anomaly, confirmed-anomaly and private routes, the operator and
 flavour-vector routes, and Track 2's own uses of a halo. The 34 records with no halo input are mapped to one fully
 specified row at the end. `tests/core/test_halo_constraint_support.py` checks that this file names every record and
@@ -88,6 +88,7 @@ Consumers `galactic-lines` and `antiprotons` (each needs capability `local-densi
 |---|---|---|---|---|---|---|---|---|---|
 | `fermi-1503.02641-dsph` | `parameter_space/scan.py: _gamma_rays`; `classes.fermi_ratio`; Track 2 `verdicts.indirect` | ⟨σv⟩ at the dwarf speed (10⁻⁴ c Track 1, 2 × 10⁻⁵ c Track 2) | the paper's NFW J-factors per dwarf; no local density | dwarf-specific | unchanged by any local-halo choice (dwarf-specific assumptions kept) | exact (as published) | — | baseline `points.json`, `track1.json` | the record's "(Ω/Ω_obs)²" note is not applied (existing) |
 | `fermi-2311.04982-spectral` | `constraints/indirect.py: spectral_comparison`; `constraints/dwarf_likelihood.py` | profiled ⟨σv⟩ limit over 42 dwarfs | Gaussian priors on log₁₀ J | dwarf-specific | unchanged | exact | — | as above | — |
+| `dwarf-dispersions-2019` | `constraints/speeds.py: dwarf_speeds, dwarf_channels` (the two records above) | ⟨σv⟩ at each dwarf's own speed, √6 σ_los, J-weighted per channel (OR-01, 1.0.2); unverified: used only where a run admits unverified records, else the 10 km/s convention | each dwarf's stellar σ_los (Simon 2019) and the 2015 analysis's J-factors | dwarf-specific | unchanged by any local-halo choice | stated approximation for the 2024 per-dwarf likelihood (J-weighted average, not each dwarf's term) | — | — | an unverified record until a person verifies it |
 | `planck-2018-pann` | `constraints/searches.py: cmb` | p_ann with f_eff; s-wave extrapolated | the cosmic mean density | cosmological | unchanged | exact | — | as above | — |
 | `planck-2018-omega` | `constraints/planck.py`; `parameter_space/verdict.py` | Ωh² = 0.1200 | thermal freeze-out | cosmological | unchanged | exact | — | baseline R3 crossings | a subdominant component is judged as all the dark matter (no f or f² rescaling anywhere: no double counting) |
 | `sabti-1910.01649-bbn`, `ibe-1912.12152-dark-photon-neff`, `escudero-1901.02010-neff` | `parameter_space/searches.py: bbn, neff, _freeze_in_dark_photon` | ΔN_eff, BBN | cosmological | cosmological | unchanged | exact | — | baseline | — |

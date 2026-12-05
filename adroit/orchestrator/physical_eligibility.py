@@ -87,12 +87,10 @@ def _other_halo(old, request) -> str:
 def _ties(spec):
     """The model's coupling ties (``classify.coupling_relations``), as the single idea fits with (``single_idea._ties_of``;
     the audit loop's AL4-06, 2026-11-16: Path 2's eligibility had inverted g_chi alone, so a model with g_chi = g_q was
-    given a point off it); none where they cannot be stated linearly."""
-    from adroit.parameter_space.classify import Unsupported, coupling_relations
-    try:
-        return tuple(coupling_relations(spec))
-    except Unsupported:
-        return ()
+    given a point off it). A sharing no linear relation keeps (g and g², say) is refused, as the scan refuses it
+    (``scan_setup.model_relations``; AL4-15: it had been read as no tie, and the couplings fitted apart)."""
+    from adroit.parameter_space.classify import coupling_relations
+    return tuple(coupling_relations(spec))
 
 
 def _physical(request,candidate,fit,module,model):
@@ -105,7 +103,11 @@ def _physical(request,candidate,fit,module,model):
     base=reference.model_copy(update={'m_chi':candidate.mass_gev})
     ties=_ties(model.spec)                       # a model of one coupling symbol moves both (AL4-06, as AL3-03)
     if candidate.spin!=model.spec.dark_matter.spin or candidate.splitting_kev!=0 or cls.dd(base)[0]=='inelastic':
-        raise ValueError('physical particle spin/splitting mapping is not established for this candidate')
+        # kept as a refusal (the auditor's OI-02, 2026-12-01): mapping a fitted amplitude back to an inelastic model's
+        # couplings is not established in 1.0.2; Explain a signal studies such a model directly, with its splitting
+        raise ValueError('physical particle spin/splitting mapping is not established for this candidate (an inelastic '
+                         'model\'s eligibility is not computed: study it in Explain a signal, which predicts its '
+                         'inelastic recoils)')
     source=signal._signal(module,candidate)
     if source.total_events<=0:
         raise ValueError('no nonzero signal to match to a physical amplitude')
@@ -129,7 +131,9 @@ def _physical(request,candidate,fit,module,model):
         return i.model_dump(mode='json',exclude={'id','name','references','card_id'})
     if scientific(predicted)!=scientific(candidate.interaction):
         raise ValueError('candidate spectrum parameters differ from the exact model mapping')
-    actual=signal._signal(module,signal.Candidate(label=candidate.label,mass_gev=point.m_chi,spin=candidate.spin,interaction=cls.interaction(point)))
+    from adroit.parameter_space.physical_fit import splitting_kev
+    actual=signal._signal(module,signal.Candidate(label=candidate.label,mass_gev=point.m_chi,spin=candidate.spin,
+                                                  splitting_kev=splitting_kev(cls,point),interaction=cls.interaction(point)))
     wanted=np.asarray(source.density)*fit.s_hat/seen
     error=float(np.max(np.abs(np.asarray(actual.density)-wanted))/max(float(np.max(np.abs(wanted))),1e-300))
     f=signal_fit.event_densities(source.observable,source.density,events,resolution)

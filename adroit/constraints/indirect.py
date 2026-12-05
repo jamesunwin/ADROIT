@@ -4,6 +4,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
+from pydantic import Field
 from adroit.core.state import StrictModel
 from adroit.constraints.dwarf_likelihood import SpectralLimit, RECORD
 
@@ -22,6 +23,8 @@ class SpectralComparison(StrictModel):
     limit: SpectralLimit | None = None
     why: str = ""
     record_id: str = RECORD
+    # the dwarfs' rate as an approximation, where each dwarf's own speed was used (OR-01; B34-09), said with the result
+    approximation: str = Field(default="", exclude_if=lambda v: not v)
 
 
 def spectral_comparison(channels: dict[str, float], mass: float, self_conjugate: bool,

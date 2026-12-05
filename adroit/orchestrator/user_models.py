@@ -40,12 +40,39 @@ def interaction(spec: ModelSpec, mass_gev: float, derivation: dv.Derivation | No
     return cls.interaction(point.model_copy(update={"m_chi": mass_gev}))
 
 
+def splitting(spec: ModelSpec, mass_gev: float) -> float:
+    """The model's mass splitting δ at ``mass_gev``, in keV, from its engine (``physical_fit.splitting_kev``: the
+    inelastic dark photon's Δ m_χ₁); 0 for an elastic engine and for a model computed from its Wilson coefficients alone
+    (a derivation), whose kinematics are elastic (the auditor's OI-02: the factory had dropped it, and Signal best fits and
+    replay had fitted an inelastic model with elastic recoils)."""
+    from adroit.parameter_space.physical_fit import splitting_kev
+    try:
+        cls, point, _ = classify(spec)
+    except Unsupported:
+        return 0.0
+    return splitting_kev(cls, point.model_copy(update={"m_chi": mass_gev}))
+
+
 def candidates(spec: ModelSpec, masses_gev: list[float], derivation: dv.Derivation | None = None) -> list[Candidate]:
-    """One Path 2 candidate per mass, labelled ``<model>@<mass>``."""
+    """One Path 2 candidate per mass, labelled ``<model>@<mass>``, with the model's splitting at that mass."""
     if any(not math.isfinite(m) or m <= 0 for m in masses_gev) or len(set(masses_gev)) != len(masses_gev):
         raise ValueError("candidate masses must be distinct, positive and finite")
     spin = spec.dark_matter.spin
-    return [Candidate(label=f"{spec.name}@{int(m) if float(m).is_integer() else repr(float(m))}",
-                      display_label=f"{spec.name}@{m:g}", mass_gev=m, interaction=interaction(spec, m, derivation),
-                      spin=spin, model=spec.name)
-            for m in masses_gev]
+    try:                                     # classified once, for every mass's interaction and splitting
+        cls, point, _ = classify(spec)
+    except Unsupported:
+        cls = point = None
+    from adroit.parameter_space.physical_fit import splitting_kev
+
+    def at(m: float):
+        if cls is None:                      # a derivation's Wilson coefficients: elastic kinematics
+            return interaction(spec, m, derivation), 0.0
+        here = point.model_copy(update={"m_chi": m})
+        return cls.interaction(here), splitting_kev(cls, here)
+    out = []
+    for m in masses_gev:
+        found, delta = at(m)
+        out.append(Candidate(label=f"{spec.name}@{int(m) if float(m).is_integer() else repr(float(m))}",
+                             display_label=f"{spec.name}@{m:g}", mass_gev=m, interaction=found, splitting_kev=delta,
+                             spin=spin, model=spec.name))
+    return out

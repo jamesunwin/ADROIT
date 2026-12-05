@@ -26,7 +26,7 @@ async def test_the_setup_is_a_table_and_an_edit_is_what_scan_runs(user: User, tm
     x_axis, y_axis = (user.find(label).elements.pop().value for label in ('x axis', 'y axis'))
     assert any(text.startswith('m_chi:') and text.endswith(':3') for text in (x_axis, y_axis))
     user.find(marker='run_model_scan').click()
-    await user.should_see('Run: model')
+    await user.should_see('Run:')
     command = calls[0][0]
     assert any(arg.startswith('m_chi:') and arg.endswith(':3') for arg in command)
 

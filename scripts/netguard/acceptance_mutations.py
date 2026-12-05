@@ -215,6 +215,44 @@ def _tables(argv: list[str]) -> bool:
 
 
 # name -> (the module patched, the processes it is applied in, the patch)
+def _signal_seed(argv: list[str]) -> bool:
+    """The interpreter writing the signal-plane journeys' studies (``browser_signal.SEED``, run with ``-c``): its
+    writer restores the defect, as a run of the defective code would have saved it."""
+    return "-c" in argv and "browser_signal.seed()" in (argv[-1] if argv else "")
+
+
+def _joint_ignores_interval(m) -> None:
+    """OT-17: the joint reading ignores the fit's 68% interval: a thermal solution outside it read as an explanation."""
+    real = m.joint
+
+    def joint(a, same_halo):
+        s = a.signal
+        if s is not None and s.interval == "outside":
+            a = a.model_copy(update={"signal": s.model_copy(update={"interval": "inside"})})
+        return real(a, same_halo)
+    m.joint = joint
+
+
+def _signal_plane_withheld(m) -> None:
+    """The plane's joint conclusion left out of Explain a signal's headline (``single_idea._with_plane``)."""
+    m._with_plane = lambda level, text, plane: (level, text)
+
+
+def _central_exclusion_dropped(m) -> None:
+    """The owner's plan of 2026-11-24, section 3: a root excluded at the region's centre shown as plain pending."""
+    m.central_exclusion = lambda point: ""
+
+
+def _menu_counts_seen(m) -> None:
+    """The owner's observation of 2026-11-19: opening Activity records nothing, so the menu counts what was seen."""
+    m.mark_seen = lambda root: None
+
+
+def _loading_sign_removed(m) -> None:
+    """The owner's observation of 2026-11-19: no sign that a link to a slow page was followed."""
+    m.LOADING_HTML = ""
+
+
 MUTATIONS = {
     "halo_form_ignored": ("adroit.ui.forms", _workbench, _halo_form_ignored),
     "halo_dropped_by_child": ("adroit.parameter_space.halo_region", _track1, _halo_dropped_by_child),
@@ -237,6 +275,12 @@ MUTATIONS = {
                                    _lost_journal_read_as_empty),
     "live_view_rebuilt_every_tick": ("adroit.ui.pages", _workbench, _live_view_rebuilt_every_tick),
     "point_table_mislabelled": ("adroit.ui.points", _workbench, _point_table_mislabelled),
+    # 1.0.2: SD-01 and OB-08 (``scripts/browser_signal.py``)
+    "joint_ignores_interval": ("adroit.parameter_space.assessment", _signal_seed, _joint_ignores_interval),
+    "signal_plane_withheld": ("adroit.orchestrator.single_idea", _signal_seed, _signal_plane_withheld),
+    "central_exclusion_dropped": ("adroit.parameter_space.certification", _workbench, _central_exclusion_dropped),
+    "menu_counts_seen": ("adroit.orchestrator.recovery", _workbench, _menu_counts_seen),
+    "loading_sign_removed": ("adroit.ui.style", _workbench, _loading_sign_removed),
 }
 
 

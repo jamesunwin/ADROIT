@@ -46,7 +46,8 @@ def test_informational_notes_are_not_warnings() -> None:
                                            ([WARNING], True), (INFORMATIONAL[:1] + [WARNING], True)])
 def test_the_plane_marks_only_a_real_warning(tmp_path, monkeypatch, flags, marked) -> None:
     labels = _labels(tmp_path, monkeypatch, [_crossing(300.0, flags), _crossing(500.0, INFORMATIONAL[:1])])
-    assert ("verdict may be unreliable (warning in the report)" in labels) is marked
+    # OT-16 (1.0.2): the mark is for a warning that could change the verdict; one tied to no comparison still could
+    assert ("a warning that could change this verdict (why, in the report)" in labels) is marked
     assert not any("contour table" in label for label in labels)
 
 
@@ -215,7 +216,7 @@ def test_the_warning_marks_can_be_left_to_the_report(tmp_path, monkeypatch, mark
                            xs=[100.0, 300.0, 1000.0], ys=[0.01, 0.1, 1.0], request=request)
     plots.plane(scan, SimpleNamespace(crossings=[_crossing(300.0, [WARNING])], target=0.12), tmp_path / "p.png",
                 warning_marks=marks)
-    assert any("unreliable" in x for x in labels) is marks
+    assert any("could change this verdict" in x for x in labels) is marks          # OT-16's mark (1.0.2)
 
 
 
@@ -324,3 +325,46 @@ def test_on_a_log_axis_the_colours_follow_the_band_as_drawn(tmp_path, monkeypatc
     m = 316.2278
     seen = _coloured(tmp_path, monkeypatch, band, [], [(m, 0.1), (m, 0.3)], log_x=True)
     assert seen[0.1] == "tab:red" and seen[0.3] == "white"   # the drawn edges here are about [0.071, 0.134]
+
+
+# --- FI-01 (the fresh-install audit, 2026-11-30): a plane with nothing to draw keeps the scanned ranges ---------------
+
+def _saved_axes(tmp_path, monkeypatch, excluded: list[dict], omega=None):
+    """The axes as the real figure writer saves them, for the auditor's grid: mass 100–200 GeV (linear, 2), coupling
+    10⁻⁴–10⁻³ (logarithmic, 2)."""
+    from adroit.evidence import bindings
+    from adroit.parameter_space import plots
+    seen = {}
+    real = bindings.write_figure
+
+    def observed(fig, path, dpi):
+        ax = fig.axes[0]
+        seen.update(x=ax.get_xlim(), y=ax.get_ylim(), yscale=ax.get_yscale(),
+                    texts=[t.get_text() for t in ax.texts], legend=ax.get_legend() is not None)
+        return real(fig, path, dpi)
+    monkeypatch.setattr(bindings, "write_figure", observed)
+    request = SimpleNamespace(x=SimpleNamespace(parameter="m_chi", log=False),
+                              y=SimpleNamespace(parameter="g_chi", log=True), model_class=SimpleNamespace(name="portal"))
+    scan = SimpleNamespace(points=[SimpleNamespace(excluded=e, omega_h2=omega) for e in excluded],
+                           xs=[100.0, 200.0], ys=[1e-4, 1e-3], request=request)
+    path = plots.plane(scan, SimpleNamespace(crossings=[], target=0.12), tmp_path / "p.png")
+    assert path.exists() and path.stat().st_size > 0
+    return seen
+
+
+def test_a_plane_with_nothing_to_draw_shows_the_scanned_ranges_and_says_so(tmp_path, monkeypatch) -> None:
+    """The fresh-install audit's FI-01 (medium): four overabundant points, no exclusion, no thermal contour and no fit:
+    the saved plot showed mass 0–1 GeV and coupling 0.89–11.2, Matplotlib's defaults. Now the scanned ranges, the
+    coupling still logarithmic, and a note that nothing is drawn; no allowed region is drawn in its place."""
+    seen = _saved_axes(tmp_path, monkeypatch, [{} for _ in range(4)], omega=50.0)
+    assert seen["x"] == pytest.approx((100.0, 200.0)) and seen["y"] == pytest.approx((1e-4, 1e-3))
+    assert seen["yscale"] == "log" and not seen["legend"]
+    assert any(t.startswith("nothing to draw in this range") for t in seen["texts"])
+
+
+def test_a_plane_with_an_exclusion_keeps_the_same_ranges_and_no_note(tmp_path, monkeypatch) -> None:
+    """The repair does not clip a drawn plane: with an exclusion shaded the ranges are the same, with its legend and no
+    note."""
+    seen = _saved_axes(tmp_path, monkeypatch, [{"direct detection": i % 2 == 0} for i in range(4)], omega=50.0)
+    assert seen["x"] == pytest.approx((100.0, 200.0)) and seen["y"] == pytest.approx((1e-4, 1e-3))
+    assert seen["legend"] and not seen["texts"]

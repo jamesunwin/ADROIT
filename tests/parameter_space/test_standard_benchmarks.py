@@ -61,12 +61,14 @@ def test_the_typed_benchmark_runs_on_the_entrys_own_engine_at_its_point(entry) -
         pytest.approx([(c.operator, c.proton, c.neutron) for c in b.coefficients])
 
 
-def test_the_inelastic_dark_photon_is_refused_with_what_it_needs() -> None:
+def test_the_inelastic_dark_photon_is_computed_with_its_splitting() -> None:
+    """SM-01 (1.0.2): it had been refused for Explain a signal (its engine had no splitting); it is now read with its
+    own engine, δ = Δ m_χ₁ = 0.5 GeV at the benchmark."""
     entry = library.entry("inelastic_dark_photon")
-    with pytest.raises(Unsupported, match="inelastic.*elastic recoils only"):
-        classify(entry.benchmark_spec())
+    engine, point, _ = classify(entry.benchmark_spec())
+    assert type(engine).__name__ == "InelasticDarkPhoton" and engine.mass_splitting_kev(point) == pytest.approx(5e5)
     ready, why = standard_binding.availability(entry)
-    assert not ready and "splitting" in why
+    assert ready, why
 
 
 @pytest.mark.parametrize("entry", _cases(FITTED))
@@ -235,22 +237,24 @@ def test_a_model_whose_engine_computes_no_recoil_is_not_offered_for_a_signal() -
         assert all(c.proton == c.neutron == 0 for c in engine.interaction(point).coefficients)
         assert entry.typed.no_recoil and STANDARD + entry_id not in standard_options("track1")
         assert entry.title in standard_unsupported()
-    assert library.entry("inelastic_dark_photon").title in standard_unsupported()
+    assert library.entry("inelastic_dark_photon").title not in standard_unsupported()        # SM-01: computed now
 
 
 # --- R9-03 and R9-04 (the signal/DD audit): a supplied physical value is followed or refused, and a refusal follows
 # the model's physics, not its name ---------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("name", ["inelastic_dark_photon", "my_inelastic_dark_photon", "a copy"])
-def test_the_inelastic_dark_photon_is_refused_whatever_its_name(name) -> None:
-    """Renamed, it had been computed as an elastic dark photon (0.021 accepted CDMS II Si events) although its
-    benchmark declares a 0.5 GeV splitting."""
+def test_the_inelastic_dark_photon_is_computed_inelastic_whatever_its_name(name) -> None:
+    """R9-04: renamed, it had been computed as an elastic dark photon (0.021 accepted CDMS II Si events) although its
+    benchmark declares a 0.5 GeV splitting; it was refused until SM-01. Renamed or edited, it is now read with its own
+    engine and its own splitting (never the elastic dark photon's)."""
     spec = library.entry("inelastic_dark_photon").benchmark_spec()
     edited = _with(spec.model_copy(update={"name": name}), **{c.name: c.value * 1.1 for c in spec.couplings
                                                               if c.value})
-    for model in (spec.model_copy(update={"name": name}), edited):
-        with pytest.raises(Unsupported, match="inelastic"):
-            classify(model)
+    for model, delta in ((spec.model_copy(update={"name": name}), 0.1), (edited, 0.11)):
+        engine, point, _ = classify(model)
+        assert type(engine).__name__ == "InelasticDarkPhoton"
+        assert engine.mass_splitting_kev(point) == pytest.approx(delta * point.m_chi * 1e6)
 
 
 def test_a_held_mass_or_vacuum_is_refused_never_replaced() -> None:
@@ -275,3 +279,18 @@ def test_the_followed_masses_still_move_the_point(entry_id) -> None:
                                                if f.name == dm.name else f for f in spec.fields]})
     _, p, _ = classify(moved)
     assert p.m_chi == pytest.approx(dm.mass_gev * 1.2)
+
+
+@pytest.mark.parametrize("entry_id", ["higgs_portal_dirac", "higgs_portal_dirac_cpv", "higgs_portal_majorana",
+                                      "higgs_portal_vector"])
+def test_the_higgs_portal_choices_carry_their_interaction_and_the_library_s_rates(entry_id) -> None:
+    """AL5-05 (closed by OB-11 in 1.0.1, pinned in 1.0.2): the typed Higgs-portal models had no terms, so Ωh² was refused
+    and their scattering "not computed"; each now carries its effective Higgs operator and gives the library engine's
+    Ωh² and nucleon couplings at the benchmark."""
+    entry = library.entry(entry_id)
+    spec = entry.benchmark_spec()
+    assert spec.terms and spec.couplings
+    engine, point, _ = classify(spec)
+    assert type(engine) is type(entry.model_class)
+    assert engine.omega_h2(point) == pytest.approx(entry.model_class.omega_h2(entry.point), rel=1e-9)
+    assert engine.nucleon(point) == entry.model_class.nucleon(entry.point)

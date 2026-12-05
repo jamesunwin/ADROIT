@@ -133,3 +133,19 @@ def test_multi_symbol_couplings_in_a_fixed_ratio_are_related() -> None:
     assert (rel.derived, rel.source, rel.factor) == ("g_q", "g_chi", 2.0)
     with pytest.raises(ValueError, match="not proportional"):
         relations.detect({"g_chi": g * h, "g_q": g})
+
+
+def test_a_tie_that_is_not_linear_is_refused_where_the_fits_read_ties(tmp_path) -> None:
+    """AL4-15 (1.0.2): couplings g and g² had been read as no tie by Explain a signal and Path 2's eligibility (fitted
+    apart), where the scan refuses the model. Both now refuse it, saying why."""
+    from adroit.orchestrator import physical_eligibility, single_idea
+    spec = _shared("g", "g**2")
+    with pytest.raises(Unsupported, match="not proportional"):
+        physical_eligibility._ties(spec)
+    with single_idea._ties_of(spec) as ties:
+        assert ties == () and "not proportional" in single_idea._TIES_REFUSED.get()
+        request = single_idea.SingleIdeaRequest(experiment="CDMS II Si (2013)", spec=spec, masses_gev=[50.0], toys=200)
+        result = single_idea._study(request, tmp_path)
+    assert result.unsupported.startswith("its couplings cannot be kept tied in the fit") and result.band == []
+    with single_idea._ties_of(_shared("g", "2*g")) as ties:      # a linear sharing still ties
+        assert ties and single_idea._TIES_REFUSED.get() == ""

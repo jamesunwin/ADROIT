@@ -44,6 +44,81 @@ JOINT_MARKS = {   # a crossing's joint reading on Explain a signal's plane (``as
 }
 
 
+def relic_branches(result, verdict) -> list[list]:
+    """The refined thermal solutions (``verdict.root_attempts``, converged, each with the grid ``bracket`` it was found
+    on) joined into branches (OT-15, the owner's request of 2026-11-25): two are joined only where the grid establishes
+    that the contour passes straight through a cell, entering by one and leaving by the other. A cell is read from the
+    grid itself, never from the solutions alone (the auditor's OS-01: two failed refinements of a four-crossing cell had left
+    two solutions of different branches, and they were joined): its four corners must be evaluated, none on the target
+    itself, and exactly two of its edges change sign, each holding one converged solution. Any other cell (a saddle,
+    an edge whose refinement failed or was never attempted, a corner not evaluated) joins none: a gap the solutions do
+    not establish is left open, never bridged. A solution at a grid point stands alone. Each branch is ordered along its
+    path, from an end; a closed one is closed where its ends share a cell. A result without brackets (written before
+    them) has no branches."""
+    import math
+    from collections import defaultdict
+    xs, ys = list(result.xs), list(result.ys)
+    nx, ny = len(xs), len(ys)
+    ix, iy = {v: i for i, v in enumerate(xs)}, {v: j for j, v in enumerate(ys)}
+    target = getattr(verdict, "target", None)
+    points = list(getattr(result, "points", None) or [])
+    graded = len(points) == nx * ny and isinstance(target, (int, float)) and target > 0
+
+    def side(i: int, j: int) -> int | None:
+        """The corner's side of the target (-1 below, +1 above); None where it is not evaluated or is on it."""
+        w = points[j * nx + i].omega_h2
+        if w is None or not math.isfinite(w) or w < 0 or abs(w / target - 1) < 1e-10:
+            return None
+        return 1 if w > target else -1
+
+    nodes: list[tuple[object, frozenset | None]] = []
+    on_edge: dict[frozenset, list[int]] = defaultdict(list)
+    for r in getattr(verdict, "root_attempts", None) or []:
+        if r.point is None or r.bracket is None:
+            continue
+        (xa, ya), (xb, yb) = r.bracket
+        if xa not in ix or xb not in ix or ya not in iy or yb not in iy:
+            continue
+        a, b = (ix[xa], iy[ya]), (ix[xb], iy[yb])
+        edge = frozenset((a, b)) if a != b and abs(a[0] - b[0]) + abs(a[1] - b[1]) == 1 else None
+        if edge is not None:
+            on_edge[edge].append(len(nodes) if r.converged else -1)       # a failed attempt still marks its edge
+        if r.converged:
+            nodes.append((r.point, edge))
+    joined = defaultdict(set)
+    if graded:
+        for i in range(nx - 1):
+            for j in range(ny - 1):
+                corners = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)]
+                sides = [side(*c) for c in corners]
+                if None in sides:
+                    continue
+                crossed = [frozenset((corners[k], corners[(k + 1) % 4])) for k in range(4)
+                           if sides[k] != sides[(k + 1) % 4]]
+                if len(crossed) != 2:
+                    continue
+                held = [on_edge.get(e, []) for e in crossed]
+                if any(len(h) != 1 or h[0] < 0 for h in held):
+                    continue
+                a, b = held[0][0], held[1][0]
+                joined[a].add(b)
+                joined[b].add(a)
+    seen, branches = set(), []
+    for start in sorted(range(len(nodes)), key=lambda n: (len(joined[n]) != 1, n)):     # ends first
+        if start in seen:
+            continue
+        path, current = [start], start
+        seen.add(start)
+        while nxt := sorted(m for m in joined[current] if m not in seen):
+            current = nxt[0]
+            path.append(current)
+            seen.add(current)
+        if len(path) > 2 and path[0] in joined[path[-1]]:          # a closed branch
+            path.append(path[0])
+        branches.append([nodes[k][0] for k in path])
+    return branches
+
+
 def plane(result: ScanResult, verdict: Verdict, path: Path, title: str = "",
           band: list[tuple[float, float, float, float]] | None = None, signal: list[str] | None = None,
           assessments=None, joint: list[str] | None = None, signal_label: str = "",
@@ -97,11 +172,20 @@ def plane(result: ScanResult, verdict: Verdict, path: Path, title: str = "",
         handles.append(plt.Rectangle((0, 0), 1, 1, facecolor="none", edgecolor="0.45", hatch=hatch,
                                      label=f"excluded: {name}"))
     omega = np.array([p.omega_h2 or np.nan for p in result.points]).reshape(shape)
-    if np.isfinite(omega).any() and np.nanmin(omega) < verdict.target < np.nanmax(omega):
-        ax.contour(xs, ys, omega, levels=[verdict.target], colors="black", linewidths=1.8)
-        handles.append(plt.Line2D([], [], color="black", lw=1.8, label=f"Ωh² = {verdict.target:.3g} (grid interpolation only)"))
+    if np.isfinite(omega).any() and np.nanmin(omega) < verdict.target < np.nanmax(omega):   # beneath, thin (OT-15)
+        ax.contour(xs, ys, omega, levels=[verdict.target], colors="0.6", linewidths=0.8, linestyles="--")
+        handles.append(plt.Line2D([], [], color="0.6", lw=0.8, ls="--",
+                                  label=f"Ωh² = {verdict.target:.3g}, grid interpolation only"))
     x_of = lambda p: getattr(p, result.request.x.parameter)      # noqa: E731
     y_of = lambda p: getattr(p, result.request.y.parameter)      # noqa: E731
+    branches = [b for b in relic_branches(result, verdict) if len(b) >= 2]
+    for branch in branches:              # the relic curve through the refined solutions, branch by branch (OT-15)
+        ax.plot([x_of(p) for p in branch], [y_of(p) for p in branch], color="black", lw=1.8, zorder=3)
+    if branches:
+        k = len(branches)
+        handles.append(plt.Line2D([], [], color="black", lw=1.8,
+                                  label=f"Ωh² = {verdict.target:.3g} through the refined solutions ({k} branch"
+                                        f"{'' if k == 1 else 'es'}; a gap they do not establish left open)"))
     if signal_region and signal is not None and len(signal) == len(result.points):
         meets = np.array([1.0 if s == "meets" else 0.0 for s in signal]).reshape(shape)
         if meets.any():
@@ -151,10 +235,21 @@ def plane(result: ScanResult, verdict: Verdict, path: Path, title: str = "",
             lo = np.interp(math.log(m), ms, [axis(r[1]) for r in rows])
             hi = np.interp(math.log(m), ms, [axis(r[3]) for r in rows])
             return bool(lo <= axis(x) <= hi)
+        aligned = assessments is not None and len(assessments) == len(verdict.crossings)
+        stored_words = {"inside": True, "outside": False, "unresolved": None}
+
+        def membership(i, p) -> bool | None:
+            """The study's own reading where it stored one (OT-17: the bounded fit at the point's mass, which the joint
+            reading uses), else the band as drawn (``inside``)."""
+            s = assessments[i].signal if aligned else None
+            if s is not None and s.interval in stored_words:
+                return stored_words[s.interval]
+            return inside(p)
         for flag, face, words in ((True, STATUS["excluded"], "inside the fitted 68% interval at its mass"),
                                   (False, "white", "outside it"),
-                                  (None, "lightgrey", "not established (next to a disconnected interval)")):
-            pts = [c.point for _, c in contour if inside(c.point) is flag]
+                                  (None, "lightgrey", "not established (next to a disconnected interval, or the fit "
+                                                      "at its mass unresolved)")):
+            pts = [c.point for i, c in contour if membership(i, c.point) is flag]
             if pts:
                 ax.scatter([x_of(p) for p in pts], [y_of(p) for p in pts], s=24, color=face, edgecolor="black",
                            linewidths=0.6, zorder=6)
@@ -175,8 +270,17 @@ def plane(result: ScanResult, verdict: Verdict, path: Path, title: str = "",
         read = assessments if assessments is not None and len(assessments) == len(verdict.crossings) else \
             [from_crossing(c) for c in verdict.crossings]
         central = {i for i, c in contour if c.status != "excluded" and read[i].experimental.state == "excluded"}
+        # allowed at the reference halo, the region qualifying it: drawn allowed, edged, and said so (OT-09)
+        from adroit.parameter_space.certification import central_allowance
+        allowed = {i: words for i, c in contour if i not in central and (words := central_allowance(c))}
+        for words in dict.fromkeys(allowed.values()):
+            pts = [c.point for i, c in contour if allowed.get(i) == words]
+            ax.scatter([x_of(p) for p in pts], [y_of(p) for p in pts], s=26, color=STATUS["viable"],
+                       edgecolor="darkorange", linewidths=1.6, zorder=5)
+            handles.append(plt.Line2D([], [], marker="o", ls="", color=STATUS["viable"], markeredgecolor="darkorange",
+                                      markeredgewidth=1.6, label=f"relic contour: {words}"))
         for status, colour in STATUS.items():
-            pts = [c.point for i, c in contour if c.status == status and i not in central]
+            pts = [c.point for i, c in contour if c.status == status and i not in central and i not in allowed]
             if pts:
                 ax.scatter([x_of(p) for p in pts], [y_of(p) for p in pts], s=22, color=colour,
                            edgecolor="black", linewidths=0.4, zorder=5)
@@ -206,22 +310,37 @@ def plane(result: ScanResult, verdict: Verdict, path: Path, title: str = "",
             ax.plot([lo, hi], [m, m], color="magenta", lw=2.4, solid_capstyle="butt", zorder=4)
         handles.append(plt.Line2D([], [], color="magenta", lw=2.4,
                                   label="the physical fit's disconnected 68% intervals at a fixed mass"))
-    from adroit.parameter_space.verdict import reliability_warnings
-    flagged = [c.point for c in verdict.crossings if warning_marks and reliability_warnings(c)]   # never an
+    from adroit.parameter_space.verdict import verdict_warnings
+    # a mark only where a warning could change the verdict (OT-16), with its reason in the report; never an
     # informational note (1.0.1); none where the caller leaves the marks to the report (``warning_marks``)
+    flagged = [c.point for c in verdict.crossings if warning_marks and verdict_warnings(c)]
     if flagged:
         ax.scatter([getattr(p, result.request.x.parameter) for p in flagged],
-                   [getattr(p, result.request.y.parameter) for p in flagged], s=90, facecolors="none",
-                   edgecolors="black", linewidths=1.2, marker="D", zorder=6)
-        handles.append(plt.Line2D([], [], marker="D", ls="", markerfacecolor="none", markeredgecolor="black",
-                                  label="verdict may be unreliable (warning in the report)"))
-    for axis, values, setter in ((result.request.x, result.xs, ax.set_xscale),
-                                 (result.request.y, result.ys, ax.set_yscale)):
+                   [getattr(p, result.request.y.parameter) for p in flagged], s=110, facecolors="none",
+                   edgecolors="crimson", linewidths=1.4, marker="X", zorder=6)
+        handles.append(plt.Line2D([], [], marker="X", ls="", markerfacecolor="none", markeredgecolor="crimson",
+                                  label="a warning that could change this verdict (why, in the report)"))
+    drawn = ax.dataLim
+    for axis, values, setter, set_limits, auto, span in (
+            (result.request.x, result.xs, ax.set_xscale, ax.set_xlim, ax.get_autoscalex_on(), drawn.intervalx),
+            (result.request.y, result.ys, ax.set_yscale, ax.set_ylim, ax.get_autoscaley_on(), drawn.intervaly)):
         name, options = _scale(axis.log, values)
         setter(name, **options)
+        # the plane scanned, widened to whatever is drawn beyond it, never clipped; an axis a branch set is kept (FI-01:
+        # with nothing shaded, contoured or banded, Matplotlib's default 0–1 had been shown)
+        low, high = min(values), max(values)
+        if np.all(np.isfinite(span)) and span[0] <= span[1]:
+            low, high = min(low, span[0]), max(high, span[1])
+        if auto and low < high:
+            set_limits(low, high)
     ax.set(xlabel=_label(result, result.request.x.parameter), ylabel=_label(result, result.request.y.parameter),
            title=title or result.request.model_class.name)
-    ax.legend(handles=handles, fontsize=7, loc="best")
+    if handles:
+        ax.legend(handles=handles, fontsize=7, loc="best")
+    else:                                    # said, never an allowed region drawn in its place (FI-01)
+        ax.text(0.5, 0.5, "nothing to draw in this range: no exclusion, no thermal contour and no fit\n"
+                "(every scanned point is in the report)", transform=ax.transAxes, ha="center", va="center",
+                fontsize=9, color="0.35")
     fig.tight_layout()
     from adroit.evidence.bindings import write_figure    # its digest kept for the report's binding
     write_figure(fig, path, 120)
@@ -270,7 +389,7 @@ def _limit_for_model(evaluation) -> tuple[float | None, tuple[float, float] | No
     sigma = evaluation.dd_sigma_cm2
     if channel is None or not sigma or sigma <= 0:
         return (evaluation.dd_limit_cm2, None) if evaluation.dd_limit_cm2 is not None else None
-    if channel.ratio_band is not None:
+    if channel.ratio_band is not None and channel.rate_factor is None:   # an interference band, not V1-03's margin
         low, high = channel.ratio_band
         if high > 0:
             return None, (sigma / high, sigma / low if low > 0 else math.inf)

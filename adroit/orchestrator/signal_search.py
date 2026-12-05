@@ -213,7 +213,8 @@ def _interpreted(result: path2.SignalResult, agent, search: path2.AgentSearch) -
     except BudgetExceeded as error:
         return search.model_copy(update={"stopped": (search.stopped + "; " if search.stopped else "")
                                          + f"no interpretation: the budget: {error}"})
-    text, removed = checked_numbers(text, given)
+    labels = {e.label for e in search.ranking.ranking} | set(search.ranking.indistinguishable)
+    text, removed = checked_numbers(text, given, labels)
     return search.model_copy(update={"interpretation": text, "removed_numbers": removed})
 
 
@@ -221,22 +222,39 @@ def searched_text(result: path2.SignalResult) -> str:
     return path2.searched(result)
 
 
-# A number ends at a non-word character, or at a unit written against it (the auditor's PS-06: "9.87σ" and "20GeV" had
-# gone unchecked, since σ and letters are word characters); letters otherwise (L12s, 1st) keep it a word.
-NUMBER = re.compile(r"(?<![\w.])[-−+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?"
-                    r"(?=σ|%|×|(?:[kMGT]?eV|pb|fb|ab)(?![A-Za-z])|[^\w.]|\.(?!\d)|$)")
+# R7-02 (1.0.2): every run of digits is a number wherever it stands (after a letter too: "Z−2.31σ", "L99s@4000"), its
+# sign with it where one is written against it; text is read after NFKC, so a mathematical italic σ is σ and a
+# superscript 2 is a 2. Only an ordinal (1st, 2nd) and a candidate label that is exactly one of the result's are words.
+# B1-03: a leading-dot decimal (.99) and a sign set apart by a space ("− 2.31", not after a letter or digit) are numbers
+DIGITS = re.compile(r"(?<![\d.])(?:(?<![\w])[-−+] ?|[-−+])?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?")
+ORDINAL = re.compile(r"(?<![\w.])\d+(?:st|nd|rd|th)\b")
+LABEL = re.compile(r"(?<![\w@])[A-Za-z][\w]*@[\w.,=+\-]*\w")
 
 
-def checked_numbers(text: str, given: str) -> tuple[str, list[str]]:
-    """``text`` with each number that ``given`` does not hold (as written) replaced by "[a number not in the result]",
-    and those numbers. Numbers inside candidate labels (O1s@20) are words, not numbers."""
-    allowed = {m.group(0).replace("−", "-").lstrip("+") for m in NUMBER.finditer(given)}
+def _value(number: str) -> str:
+    """A number as compared: its sign kept, a space after it and a leading + dropped, a leading-dot decimal with its 0."""
+    value = number.replace("−", "-").replace(" ", "").lstrip("+")
+    return re.sub(r"^(-?)\.", r"\g<1>0.", value)
+
+
+def checked_numbers(text: str, given: str, labels: set[str] | None = None) -> tuple[str, list[str]]:
+    """``text`` (read after NFKC) with each number that ``given`` does not hold (as written, its sign with it) replaced
+    by "[a number not in the result]", and those numbers. A candidate label is a word only where it is exactly one of
+    ``labels`` (the result's candidates; by default the labels ``given`` names), and an ordinal is a word; every other
+    run of digits is a number (R7-02; PS-06)."""
+    import unicodedata
+    text, given = unicodedata.normalize("NFKC", text), unicodedata.normalize("NFKC", given)
+    exact = set(labels) if labels is not None else {m.group(0) for m in LABEL.finditer(given)}
+    allowed = {_value(m.group(0)) for m in DIGITS.finditer(given)}
+    words = [m.span() for m in ORDINAL.finditer(text)] + [m.span() for m in LABEL.finditer(text)
+                                                          if m.group(0) in exact]
     removed: list[str] = []
 
     def keep(m: re.Match) -> str:
-        value = m.group(0).replace("−", "-").lstrip("+")
-        if value in allowed:                             # its sign as given (PS-06: −2.31 for 2.31 had passed)
+        if any(a <= m.start() < b for a, b in words):
+            return m.group(0)
+        if _value(m.group(0)) in allowed:                # its sign as given (PS-06: −2.31 for 2.31 had passed)
             return m.group(0)
         removed.append(m.group(0))
         return "[a number not in the result]"
-    return NUMBER.sub(keep, text), removed
+    return DIGITS.sub(keep, text), removed

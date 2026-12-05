@@ -224,6 +224,17 @@ class Catalog:
                 p.write_bytes(data)
         return Asset(name=name,sha256=h,suffix=suffix,size_bytes=len(data),role=role)
 
+    def asset_image(self,asset: Asset):
+        """An image asset's stored bytes, read once and checked, to be sent as they are (PR-06)."""
+        from adroit.core.images import ImageBytes
+        if asset.suffix not in SOURCE_TYPES:
+            raise ValueError('unsupported stored asset type')
+        p=self.root/'assets'/f'{asset.sha256}{asset.suffix}'
+        data=p.read_bytes() if p.is_file() and not p.is_symlink() else b''
+        if p.is_symlink() or not p.is_file() or hashlib.sha256(data).hexdigest()!=asset.sha256:
+            raise ValueError('catalog source missing or modified')
+        return ImageBytes(data,asset.suffix,asset.sha256)
+
     def asset_path(self,asset: Asset) -> Path:
         """The stored file of an asset, refused if missing or no longer matching its hash."""
         if asset.suffix not in SOURCE_TYPES:

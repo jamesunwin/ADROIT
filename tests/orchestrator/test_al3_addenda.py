@@ -360,3 +360,41 @@ def test_the_envelope_sorts_its_masses_and_leaves_a_gap_where_a_limit_is_missing
     gap = SimpleNamespace(per_module=[module([10.0, 20.0, 30.0], [1.0, math.inf, 1.0])])
     _, best, source = ExclusionResult.envelope(gap, [10.0, 15.0, 20.0, 30.0], validated_only=False)
     assert best[0] == 1.0 and math.isinf(best[1]) and math.isinf(best[2]) and source[1] == source[2] == ""
+
+
+# --- AL4-14 (1.0.2): (b) user information never shown, (c) more credentials kept out and said, (d) no self-allowance
+
+def test_an_endpoint_s_user_information_is_never_shown(project) -> None:
+    from adroit.agents import llm
+    project(f"ANTHROPIC_API_KEY={FAKE_A}\nANTHROPIC_BASE_URL=https://user:s3cret@gateway.example:8443/v1\n")
+    client = llm.LLMClient(model="claude-opus-5-5")
+    assert "s3cret" not in client.missing_credentials and "user:" not in client.missing_credentials
+    assert "gateway.example:8443" in client.missing_credentials
+    assert llm.host("https://user:s3cret@gateway.example:8443/v1") == "gateway.example:8443"
+    assert llm.host("user:s3cret@gateway.example") == "gateway.example"
+    assert llm.host("https://api.anthropic.com") == "api.anthropic.com"
+
+
+@pytest.mark.parametrize("name", ["OPENAI_ADMIN_KEY", "ANTHROPIC_CUSTOM_HEADERS", "AWS_ACCESS_KEY_ID",
+                                  "AZURE_OPENAI_KEY", "HF_TOKEN", "GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY"])
+def test_more_credential_names_are_kept_from_children_and_their_removal_is_said(monkeypatch, name) -> None:
+    from adroit.external import setup
+    monkeypatch.setenv(name, "not-a-real-value")
+    assert name not in config.child_environment()
+    monkeypatch.setattr(config, "SCRUBBED", [])
+    config.scrub()
+    assert name not in os.environ and name in config.SCRUBBED
+    assert f"ADROIT removed {name} from its own environment" in setup.report([])
+    assert "not-a-real-value" not in setup.report([])
+    assert "ADROIT_RUNS_DIR" not in config.SCRUBBED and config.CREDENTIAL.search("ADROIT_RUNS_DIR") is None
+
+
+def test_the_env_file_cannot_allow_the_endpoint_it_names(project, monkeypatch) -> None:
+    """(d): with the endpoint and its allowance in the same .env, the file had allowed itself."""
+    from adroit.agents import llm
+    project(f"ANTHROPIC_API_KEY={FAKE_A}\nANTHROPIC_BASE_URL=http://127.0.0.1:9\n"
+            "ADROIT_ALLOWED_ENDPOINTS=http://127.0.0.1:9\n")
+    refused = llm.LLMClient(model="claude-opus-5-5")
+    assert "BASE_URL points" in refused.missing_credentials
+    monkeypatch.setenv("ADROIT_ALLOWED_ENDPOINTS", "http://127.0.0.1:9")       # the process's own environment
+    assert llm.LLMClient(model="claude-opus-5-5").missing_credentials == ""

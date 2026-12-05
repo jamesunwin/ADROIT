@@ -34,7 +34,7 @@ from adroit.constraints import eos_reads
 from adroit.core.certificate import POLICY, Certificate, Check, survives
 from adroit.core.chronology import dated_report, timed
 from adroit.core.halo_choice import FixedHalo, Resolution
-from adroit.parameter_space.assessment import SignalPlane
+from adroit.parameter_space.assessment import SignalAssessment, SignalPlane
 from adroit.parameter_space.halo_region import HaloPreset
 from adroit.constraints.viability import Entry as ViabilityEntry
 from adroit.core.constraint_discovery import DiscoveryCoverage
@@ -231,7 +231,9 @@ def _fit_masses(module, candidates: list[path2.Candidate], toys: int
 
 
 def _candidate(cls: ModelClass, point: Point, spin: float) -> path2.Candidate:
+    from adroit.parameter_space.physical_fit import splitting_kev
     return path2.Candidate(label=f"physical@{point.m_chi!r}", mass_gev=point.m_chi,
+                           splitting_kev=splitting_kev(cls, point),           # an inelastic engine's δ (SM-01)
                            interaction=cls.interaction(point), spin=spin)
 
 
@@ -351,7 +353,33 @@ FIT_WORDS = {"eligible": "meets the anomaly-fit criterion", "below": "below the 
              "unresolved": "an unresolved physical fit", "unidentifiable": "an unidentifiable physical fit",
              "edge": "a physical fit at its range's edge", "no_statistic": "no finite fit statistic"}
 FIT_LABEL = {"unresolved": "unresolved", "unidentifiable": "unidentifiable", "edge": "at its range's edge",
-             "no_statistic": "no finite statistic"}
+             "no_statistic": "no finite statistic", "below": "below the criterion"}
+# OT-12 (the owner, 2026-11-28: kept in the data only): a fit below the criterion keeps its statistic and interval in
+# the result, the report and points.csv; the plane draws only those that meet it
+KEPT_BELOW = ("Fits below the anomaly-fit criterion (√q0 < 1) are kept with their statistic and interval, in this table "
+              "and in points.csv (observable signal_fit), but not drawn on the plane. No 3σ cut is applied anywhere: "
+              "√q0 = 2.7 and 3.1 are treated alike. A fit below the criterion does not explain the signal; it is not "
+              "thereby excluded. Each g_chi interval is a fixed-mass, one-parameter likelihood interval, not a joint "
+              "mass–coupling confidence region.")
+
+
+def fit_observation(b: "BandPoint") -> dict:
+    """A fitted mass's or thermal point's fit as a row of points.csv (OT-12): √q0 of its bounded physical fit (else
+    the NR reference local Z), its state against the criterion, and its fitted coupling with its fixed-mass interval."""
+    state, fit = _fit_state(b), b.physical_fit
+    if fit is not None:
+        value = math.sqrt(max(fit.q0, 0.)) if fit.q0 is not None and math.isfinite(fit.q0) else None
+        units = "sqrt(q0), bounded physical fit"
+    else:
+        value, units = (b.z_local if math.isfinite(b.z_local) else None), "local Z, NR reference"
+    reasons = [FIT_WORDS[state] + ("" if state == "eligible" else " (kept; not drawn on the plane)")]
+    if b.fitted_value is not None:
+        low, high = b.fitted_68
+        interval = "–".join("unresolved" if v is None else f"{v:.6g}" for v in (low, high))
+        reasons.append(f"{b.fitted_parameter} {b.fitted_value:.6g}, fixed-mass one-parameter 68% likelihood interval "
+                       f"{interval}")
+    return {"observable": "signal_fit", "value": "" if value is None else value, "units": units,
+            "calculation": "computed" if value is not None else "unresolved", "reasons": "; ".join(reasons)}
 
 
 def _fit_state(b: BandPoint) -> str:
@@ -397,6 +425,18 @@ def _thermal(cls: ModelClass, point: Point, band: list[BandPoint], target: float
         return b.point is not None and b.omega_h2 is not None and math.isfinite(b.omega_h2) and b.omega_h2 >= 0
     if any(not valid(b) for b in rows):
         pending.append("some fitted masses lack a physical inversion or relic calculation")
+        # the engine's own reason where Ωh² is not computed there, said once each (OB-12: a partner too close to decay,
+        # a second stable component, leaves the relic undecided, and the reader is told why)
+        why = []
+        for b in rows:
+            if b.point is not None and b.omega_h2 is None and hasattr(cls, "domain"):
+                try:
+                    reason = cls.domain(b.point)
+                except (ValueError, ArithmeticError, RuntimeError):
+                    reason = ""
+                if reason and reason not in why:
+                    why.append(reason)
+        pending += [f"the relic density is not computed at some fitted masses: {reason}" for reason in why]
     for b in rows:
         if valid(b) and abs(b.omega_h2 / target - 1) < 1e-10:
             out.append(b.model_copy(update={"target": target, "relative_residual": abs(b.omega_h2 / target - 1),
@@ -932,26 +972,34 @@ def prepared(request: SingleIdeaRequest) -> SingleIdeaRequest:
 
 # the couplings the study's model ties to g_chi by a shared symbol (``classify.coupling_relations``), for its fits
 _TIES: ContextVar[tuple] = ContextVar("adroit_single_idea_ties", default=())
+# a resumed study (OB-05): its Track 1 plane continues from its checkpoint, the fit before it computed again
+_RESUME: ContextVar[bool] = ContextVar("adroit_single_idea_resume", default=False)
+# why its couplings cannot be tied (a sharing no linear relation keeps), which refuses the study (AL4-15)
+_TIES_REFUSED: ContextVar[str] = ContextVar("adroit_single_idea_ties_refused", default="")
 
 
 @contextmanager
 def _ties_of(spec):
     """Inside: the model's ties in force for the fits (AL3-03: a model with one coupling symbol had been fitted in g_chi
-    alone and drawn on the plane that keeps them tied); none where its couplings cannot be tied linearly."""
+    alone and drawn on the plane that keeps them tied). Where its couplings share a symbol no linear relation keeps
+    (g and g², say), none, and the refusal in force (``_TIES_REFUSED``), which the study says before any fit, as the
+    scan refuses the model (AL4-15: it had been read as no tie)."""
     from adroit.parameter_space.classify import Unsupported, coupling_relations
+    refused = ""
     try:
         ties = tuple(coupling_relations(spec)) if spec is not None else ()
-    except Unsupported:
-        ties = ()
-    token = _TIES.set(ties)
+    except Unsupported as error:
+        ties, refused = (), str(error)
+    token, why = _TIES.set(ties), _TIES_REFUSED.set(refused)
     try:
         yield ties
     finally:
         _TIES.reset(token)
+        _TIES_REFUSED.reset(why)
 
 
 @timed
-def run(request: SingleIdeaRequest, folder: Path, fetch=None, *, claim=None) -> SingleIdeaResult:
+def run(request: SingleIdeaRequest, folder: Path, fetch=None, *, claim=None, resume: bool = False) -> SingleIdeaResult:
     """The whole single-idea study, with its propagation model resolved and in force; plots go into ``folder``, held by
     its writer (``claim``, taken here where none is given) from before its first file (``track1.run``'s; the auditor's DE
     recheck, DF-01). Dated (``timed``): its result records when its calculation started and completed (the auditor's DG
@@ -965,7 +1013,11 @@ def run(request: SingleIdeaRequest, folder: Path, fetch=None, *, claim=None) -> 
     with publishing(folder, claim) as owned, propagation.using(request.propagation), \
             halo_region.using(halo_region.of(request.halo)), halo_choice.holding(resolution.data), \
             _ties_of(request.spec):
-        result = _study(request, folder, fetch, owned)
+        token = _RESUME.set(resume)                # its plane continues from its checkpoint (OB-05)
+        try:
+            result = _study(request, folder, fetch, owned)
+        finally:
+            _RESUME.reset(token)
     halo_choice.intact(resolution, request.halo)    # the halo it ran with is the one resolved (HA-05)
     halo_choice.unchanged(resolution)          # its halo data files as at its resolution, to its end
     from adroit.orchestrator import checklist
@@ -1127,7 +1179,7 @@ def _plane(request: SingleIdeaRequest, cls: ModelClass, point: Point, band: list
                                              discovery=request.discovery, halo=request.halo,
                                              literature=request.literature, workers=request.workers,
                                              unverified_records=request.unverified_records), folder, fetch,
-                       claim=claim)
+                       claim=claim, resume=_RESUME.get())
         plot_names = t1.plots
     return t1, plot_names
 
@@ -1186,7 +1238,7 @@ def plane_overlays(result: "SingleIdeaResult") -> dict:
 
 
 def signal_plane(request: SingleIdeaRequest, cls: ModelClass, module: ExperimentModule, spin: float,
-                 t1: Track1Result | None) -> SignalPlane | None:
+                 t1: Track1Result | None, interval: bool = True) -> SignalPlane | None:
     """The signal requirement imposed on the plane (the owner's plan of 2026-11-24, section 2): the model's physical
     prediction (``physical_fit.predict``: its actual spectrum and accepted count, only the background profiled, no
     signal amplitude fitted) judged against the study's criterion at every grid point and at every thermal crossing
@@ -1224,10 +1276,33 @@ def signal_plane(request: SingleIdeaRequest, cls: ModelClass, module: Experiment
     def at(p: Point) -> A.SignalAssessment:
         return A.signal_at(cls, p, module, spin, null, experiment=request.experiment, halo=where, inputs=inputs)
     grid = [A.grid_signal(at(row.point)) for row in t1.scan.points]
-    crossings = [A.from_crossing(c, at(c.point)) for c in t1.verdict.crossings]
+    crossings = [A.from_crossing(c, _with_interval(request, cls, module, spin, c.point, at(c.point)) if interval
+                                 else at(c.point)) for c in t1.verdict.crossings]
     return SignalPlane(experiment=request.experiment, halo=where, constraints_halo=constraints, same_halo=same,
-                       assignment=assignment, null_log_l=null, grid=grid, crossings=crossings,
-                       joint=[A.joint(a, same)[0] for a in crossings])
+                       assignment=assignment, joint_criterion=A.JOINT_CRITERION if interval else "", null_log_l=null,
+                       grid=grid, crossings=crossings, joint=[A.joint(a, same)[0] for a in crossings])
+
+
+def _with_interval(request: SingleIdeaRequest, cls: ModelClass, module: ExperimentModule, spin: float, point: Point,
+                   s: SignalAssessment) -> SignalAssessment:
+    """A thermal crossing's signal assessment with the joint criterion (OT-17): whether its coupling lies inside the
+    68% interval of the study's own bounded physical fit at its mass (the declared range, else the perturbative branch
+    of its sign; the study's fit settings and ties), the regions kept. A model with no fitted coupling has no interval
+    (``not_applicable``); a fit that fails is "unresolved", with why."""
+    from adroit.parameter_space import assessment as A
+    from adroit.parameter_space.standard_binding import free_coupling
+    if s.state == "unassessed":
+        return s
+    if not free_coupling(cls):
+        return s.model_copy(update={"interval": "not_applicable",
+                                    "interval_reason": "the model has no fitted coupling"})
+    bounds = request.spec.physical_fit or PhysicalFitRange.perturbative_branch(point.g_chi)
+    try:
+        fitted = bounded_fit(cls, point, module, spin, bounds, request.physical_fit_settings, _TIES.get())
+    except (ValueError, RuntimeError, ArithmeticError) as error:
+        return s.model_copy(update={"interval": "unresolved", "interval_reason": f"{type(error).__name__}: {error}"})
+    state, regions, why = A.interval_at(fitted, point.g_chi)
+    return s.model_copy(update={"interval": state, "interval_regions": regions, "interval_reason": why})
 
 
 def _published_halos_differ(module, t1) -> list[str]:
@@ -1295,11 +1370,70 @@ def _fit_quality(band: list[BandPoint], thermal: list[BandPoint] = (),
     return _fit_verdict(_fits(band, list(thermal)) + extra)[0]
 
 
+def inactive_coordinate(cls: ModelClass, point: Point, masses: list[float], ties=()) -> str:
+    """Why the fitted coupling (the point's g_χ slot) does not change the model, or "" (OT-11, 2026-11-24): the owner's
+    axial Z portal, typed and taking the generic route, was rebuilt from its stored specification and its masses alone,
+    so every fitted g_χ gave the same scattering and every mass failed its fit after the background simulations. The
+    scattering is probed at every mass the study requests, the coupling halved, as given and doubled (0.1 where it is
+    zero): inactive only where some probe scatters and no probe changes at any of them (B1-05: three masses had been
+    probed, and a coupling acting only at a fourth was refused). A probe that scatters at none of its couplings (a
+    genuine zero, a threshold) or cannot be computed proves nothing, and one changed probe is enough. The
+    couplings the model ties to g_χ (``ties``) follow it, as in the fit."""
+    from adroit.parameter_space.fit_inversion import tied
+    from adroit.parameter_space.standard_binding import free_coupling
+    if not free_coupling(cls):
+        return ""
+    g = point.g_chi or 0.1
+    probes = sorted(set(masses)) or [point.m_chi]
+    flat = 0
+    for m in dict.fromkeys(probes):
+        try:
+            seen = [_scattering_of(cls, tied(point.model_copy(update={"m_chi": m, "g_chi": g * f}), ties))
+                    for f in (0.5, 1.0, 2.0)]
+        except (ValueError, ArithmeticError, RuntimeError):
+            continue
+        scatters = [any(c.get("proton") or c.get("neutron") for c in s) for s in seen]
+        if not any(scatters):
+            continue
+        if any(s != seen[0] for s in seen[1:]):
+            return ""                                    # the coupling changes the model
+        flat += 1
+    if not flat:
+        return ""
+    return (f"the fitted coupling g_χ does not change this model's scattering at any of the {flat} requested "
+            f"mass{'es' if flat > 1 else ''} it scatters at (halved, as given and doubled): its engine "
+            f"({type(cls).__name__}) rebuilds the model from its stated couplings and masses, so a fit would vary "
+            "nothing. Nothing was computed. State the coupling to fit as the model's g_χ slot (a library entry "
+            "under its own name and structure does), or run Constrain a model at the stated couplings")
+
+
+def _scattering_of(cls: ModelClass, p: Point) -> list[dict]:
+    """The engine's nonrelativistic coefficients at ``p`` (its ``interaction``), else its nucleon couplings as such."""
+    if callable(getattr(cls, "interaction", None)):
+        return cls.interaction(p).model_dump(mode="json")["coefficients"]
+    n = cls.nucleon(p)
+    return [{"operator": 1, "proton": n.c1_p + n.c1_p_odd, "neutron": n.c1_n + n.c1_n_odd},
+            {"operator": 4, "proton": n.c4_p, "neutron": n.c4_n}, {"structure": n.structure, "proton": n.scale}]
+
+
 @eos_reads.producer                      # its claims bound to the tables as it read them (the auditor's CT recheck, CU-02)
 def _study(request: SingleIdeaRequest, folder: Path, fetch=None, claim=None) -> SingleIdeaResult:
     folder.mkdir(parents=True, exist_ok=True)
     request, profile, module, verified = _checked(request)
     options = _fit_options(request, profile)       # its private inputs checked before any calculation
+    if refused := _TIES_REFUSED.get():             # its couplings cannot be tied as the fits need (AL4-15)
+        why = f"its couplings cannot be kept tied in the fit: {refused}"
+        return SingleIdeaResult(request=request, verified=verified, unsupported=why, level="undetermined",
+                                fit_quality="not_computed", constraint_compatibility="undetermined",
+                                thermal_viability="undetermined", summary=f"the model cannot be fitted: {why}")
+    try:                                           # before any fit or toy: does the fitted coupling act (OT-11)
+        early = classify(request.spec)
+    except Unsupported:
+        early = None                               # said below, with the band, as before
+    if early is not None and (why := inactive_coordinate(early[0], early[1], request.masses_gev, _TIES.get())):
+        return SingleIdeaResult(request=request, verified=verified, unsupported=why, level="undetermined",
+                                fit_quality="not_computed", constraint_compatibility="undetermined",
+                                thermal_viability="undetermined", summary=f"the model cannot be fitted: {why}")
     try:
         candidates = user_models.candidates(request.spec, request.masses_gev, request.derivation)
     except Unsupported as error:
@@ -1419,6 +1553,13 @@ def _fit_column(b: BandPoint) -> str:
 
 @dated_report
 def report(result: SingleIdeaResult) -> str:
+    """The report (``_report``), closed by the terms it uses, defined (OB-09)."""
+    from adroit.orchestrator.plain_summary import terms
+    text = _report(result)
+    return text + "".join(f"{line}\n" for line in terms(text))
+
+
+def _report(result: SingleIdeaResult) -> str:
     """The single-idea report in Markdown (plots beside it)."""
     r, spec = result.request, result.request.spec
     lines = [f"# Single idea: {spec.name} as the explanation of {r.experiment}", ""]
@@ -1482,7 +1623,12 @@ def signal_plane_section(result: SingleIdeaResult) -> list[str]:
                 "a constraint plane only, and none of its points is shown to explain the signal.", ""]
     t1 = result.track1
     lines = [f"**On the plane:** {plane.summary()}.", "",
-             f"The signal criterion is that {plane.criterion}. The prediction is the model's actual spectrum and "
+             (f"A thermal solution explains the signal jointly only where {plane.joint_criterion}; a point that meets "
+              "the signal criterion alone, outside that interval, does not explain it, and is not thereby excluded. "
+              if plane.joint_criterion else
+              "This study's planes were read before 1.0.2's joint criterion (the fit's 68% interval at the point's "
+              "mass): its thermal points are not read as joint explanations until the plane is assessed again. ")
+             + f"The signal criterion is that {plane.criterion}. The prediction is the model's actual spectrum and "
              f"accepted count at each point, only the background profiled and no signal amplitude fitted, at "
              f"{plane.halo}; the constraints are judged at {plane.constraints_halo}."
              + (" The two differ, so no point here is a halo-robust joint explanation." if not plane.same_halo and
@@ -1505,6 +1651,10 @@ def signal_plane_section(result: SingleIdeaResult) -> list[str]:
         signal = (f"{s.state} ({s.improvement:+.3g}; {s.predicted_events:.3g})" if s is not None and
                   s.improvement is not None else f"{s.state if s else 'not assessed'}" + (f": {s.reason}" if s and
                                                                                        s.reason else ""))
+        if s is not None and s.interval is not None:
+            signal += {"inside": "; inside the 68% interval at its mass", "outside": "; outside the 68% interval at its "
+                       "mass", "unresolved": "; the 68% interval at its mass not resolved",
+                       "not_applicable": "; no fitted coupling"}[s.interval]
         constraints = experimental_words(a) or {"not_excluded": "not excluded", "undecided": "undecided"}.get(
             a.experimental.state, a.experimental.state) + (f" ({a.regional.detail})" if a.regional.detail else "")
         lines.append(f"| {getattr(c.point, x):.4g} | {getattr(c.point, y):.4g} | {signal} | {constraints} | "
@@ -1531,7 +1681,7 @@ def _fit_section(result: SingleIdeaResult) -> list[str]:
     lines = ["## 1. The fit", "",
               f"Best fit: {result.best}; unconstrained NR-reference global significance over the {len(result.band)} masses "
               f"{result.global_z:.2f}σ ({result.global_method}). μ scales the NR amplitude; μ = 1 is "
-              "its stated couplings. The physical band varies g_chi within its declared range or original-sign perturbative branch, keeping masses and other couplings fixed.", ""] + _band_table(result.band) + [""]
+              "its stated couplings. The physical band varies g_chi within its declared range or original-sign perturbative branch, keeping masses and other couplings fixed.", ""] + _band_table(result.band) + ["", KEPT_BELOW, ""]
     if result.physical_significance_note:
         lines += [result.physical_significance_note,"",
                   f"Best resolved physical-fit mass: {result.physical_best_mass_gev} GeV." if

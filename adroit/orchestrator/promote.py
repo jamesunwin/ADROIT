@@ -23,6 +23,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import math
+
 import numpy as np
 from pydantic import Field
 
@@ -119,15 +121,63 @@ def completion_refusal(c: Candidate) -> str:
     candidate or a variant's values would be replaced by a different candidate under the same label."""
     if c.model:
         return ""
-    if c.splitting_kev:
-        return (f"inelastic (δ = {c.splitting_kev:g} keV): the simplified completions are elastic, so they would "
-                "replace this candidate with a different one")
+    if c.splitting_kev:          # OB-12: an isoscalar inelastic O1 has its completion (``inelastic_completion``)
+        if c.interaction is not None and not plain_isoscalar_o1(c.interaction):     # the auditor's OIR-07
+            return (f"inelastic (δ = {c.splitting_kev:g} keV): its fitted interaction is not an isoscalar O1 at q → 0 "
+                    "(the one fitted, not its card's label), which is all the inelastic completion gives")
+        if c.card_id == "O1" and c.isospin != "v" and not c.values:
+            return ""
+        kind = "isovector" if c.isospin == "v" else "isoscalar"
+        return (f"inelastic (δ = {c.splitting_kev:g} keV): no computable completion reproduces it: the simplified "
+                f"completions are elastic, the inelastic dark photon couples to protons only, and the pseudo-Dirac χ "
+                f"with a baryonic Z′ gives an isoscalar O1 alone, not this candidate's "
+                + (f"{kind} couplings" if c.card_id == "O1" else f"{c.card_id}") +
+                (". To test a proton-only splitting, run the inelastic dark photon in Explain a signal with "
+                 f"Δ = δ/m_χ₁ ({c.splitting_kev * 1e-6 / c.mass_gev:.3g} at {c.mass_gev:g} GeV)"
+                 if c.card_id == "O1" else ""))
     if c.isospin == "v":
         return "isovector: no computable simplified completion produces it at tree level"
     if c.values:
         return (f"a variant ({', '.join(f'{k} = {v:g}' for k, v in sorted(c.values.items()))}): the simplified "
                 "completions fix the card's own couplings")
     return ""
+
+
+INELASTIC_ORIGIN = "inelastic completion (a pseudo-Dirac χ with a Z′ coupled to baryon number)"
+
+
+def plain_isoscalar_o1(interaction) -> bool:
+    """Whether an interaction is O1 alone, isoscalar, without momentum dependence: what the inelastic completion gives
+    (the auditor's OIR-07: a candidate's explicit interaction, which its fit uses, had been taken on its card's label)."""
+    terms = [t for t in interaction.coefficients if t.proton or t.neutron]
+    return bool(terms) and all(t.operator == 1 and not getattr(t, "depends_on_q", False)
+                               and not getattr(t, "q_power", 0)
+                               and math.isclose(t.proton, t.neutron, rel_tol=1e-9, abs_tol=0.0) for t in terms)
+
+
+def inelastic_completion(c: Candidate) -> ModelSpec | None:
+    """The typed model of an isoscalar inelastic O1 candidate (``simplified.inelastic_model``), where the generic route
+    computes it as the candidate: inelastic scattering only, its splitting the candidate's, an isoscalar O1 and nothing
+    else (OB-12); None otherwise, never an approximate one."""
+    from adroit.parameter_space.classify import Unsupported, classify
+    if not c.splitting_kev or c.card_id != "O1" or c.isospin == "v" or c.values:
+        return None
+    if c.interaction is not None and not plain_isoscalar_o1(c.interaction):      # the interaction fitted (OIR-07)
+        return None
+    spec = simplified.inelastic_model(c.mass_gev, c.splitting_kev, name=f"pseudo_dirac_zprime_for_{c.card_id}"
+                                      f"{c.isospin}@{c.mass_gev:g},d={c.splitting_kev:g}")
+    try:
+        engine, point, _ = classify(spec)
+        found = engine.scattering(point)
+        terms = engine.interaction(point).coefficients
+    except (Unsupported, ValueError, AttributeError):
+        return None
+    if found.route != "inelastic" or not math.isclose(engine.mass_splitting_kev(point), c.splitting_kev,
+                                                       rel_tol=1e-4):   # the spectrum's precision at δ ≪ m_χ
+        return None
+    if [t.operator for t in terms] != [1] or not math.isclose(terms[0].proton, terms[0].neutron, rel_tol=1e-9):
+        return None
+    return spec
 
 
 def models_for(result: SignalResult, c: Candidate) -> list[tuple[str, ModelSpec]]:
@@ -138,6 +188,9 @@ def models_for(result: SignalResult, c: Candidate) -> list[tuple[str, ModelSpec]
     if c.model:
         return [("the user's model", um.spec) for um in result.request.user_models
                 if (um.catalog_reference or um.spec.name)==c.model]
+    if c.splitting_kev:                      # OB-12: its completion, checked to reproduce it, or none
+        spec = inelastic_completion(c)
+        return [(INELASTIC_ORIGIN, spec)] if spec is not None else []
     return [("simplified completion", simplified.model(kind, m_chi=c.mass_gev, m_med=1000.0,
                                                        name=f"{kind}_mediator_for_{c.card_id}"))
             for kind in simplified.completions(c.card_id, c.isospin)]
@@ -424,7 +477,8 @@ def promote(parent: Path, which: list[str], options: dict | None = None, llm=Non
         c = pool[label]
         refusal = completion_refusal(c)
         elastic_isovector = c.isospin == "v" and not c.splitting_kev and not c.values
-        builder = llm is not None and bool(c.card_id) and (not refusal or elastic_isovector)
+        # the builder proposes elastic models only; an inelastic candidate has its checked completion or none (OB-12)
+        builder = llm is not None and bool(c.card_id) and not c.splitting_kev and (not refusal or elastic_isovector)
         candidates = models_for(result, c)
         # a model already studied counts only if that study's mass window holds this candidate's mass
         found = [(o, s) for o, s in candidates
@@ -460,6 +514,13 @@ def promote(parent: Path, which: list[str], options: dict | None = None, llm=Non
 
 
 
+def _under(path: str, parent: str) -> Path:
+    """``path`` relative to the promotion's parent folder, both resolved (OT-07: the parent is stored resolved, a child
+    folder as given, and under a symlinked folder, /var on macOS, the two had not compared: "is not in the subpath
+    of")."""
+    return Path(path).resolve().relative_to(Path(parent).resolve())
+
+
 @dated_report
 def report(p: Promotion) -> str:
     """The promotion's summary in Markdown."""
@@ -472,7 +533,7 @@ def report(p: Promotion) -> str:
                else []),
              "| candidate | model | origin | verdict | study |", "|---|---|---|---|---|"]
     lines += [f"| {c.label} | {c.model} | {c.origin} | {single_idea.LEVELS.get(c.level, c.level)} | "
-              f"`{Path(c.folder).relative_to(p.parent)}` |" for c in p.children]
+              f"`{_under(c.folder, p.parent)}` |" for c in p.children]
     if p.undetermined:
         lines += ["", "Without a study:", ""] + [f"- {k}: {v}" for k, v in p.undetermined.items()]
     if p.dropped:
@@ -482,6 +543,6 @@ def report(p: Promotion) -> str:
                   "Each is a builder's proposal made computable by the choices listed; none is studied until you "
                   "choose it.", ""]
         for x in p.choices:
-            lines += [f"- {x.label}, from {x.proposal}: `{Path(x.file).relative_to(p.parent)}`",
+            lines += [f"- {x.label}, from {x.proposal}: `{_under(x.file, p.parent)}`",
                       *(f"  - {choice}" for choice in x.choices), f"  - to study it: `{x.command}`"]
     return "\n".join(lines) + "\n"

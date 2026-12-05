@@ -183,6 +183,11 @@ def report(statuses: list[ItemStatus]) -> str:
     lines += [f"| {s.name} | {s.kind} | {s.obtain.value} | {'yes' if s.required else 'optional'} | "
               f"{'present' if s.present else 'MISSING'} | {', '.join(s.used_in)} | "
               f"{s.licence or 'not confirmed: read it before depending on the item'} |" for s in statuses]
+    from adroit.core.config import PROVIDER_VARIABLES, SCRUBBED
+    others = [n for n in SCRUBBED if n not in PROVIDER_VARIABLES]
+    if others:                                       # said, never silently removed (AL4-14 c); names, never values
+        lines += ["", f"ADROIT removed {', '.join(sorted(others))} from its own environment when it started, as "
+                      "credentials, so that no program it starts inherits them. Your shell keeps them."]
     if missing:
         lines += ["", "## Still to do (required)", ""] + [f"- **{s.name}**: {s.action}" for s in missing]
     if optional:

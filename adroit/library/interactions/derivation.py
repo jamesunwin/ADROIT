@@ -129,11 +129,15 @@ def evaluate_expression(expression: str, table: dict[str, tuple[float, int]], sc
         raise ValueError(f"unknown symbols {sorted(unknown)} in {expression!r}")
     values = {symbols[n]: v * scale ** d for n, (v, d) in table.items() if symbols[n] in parsed.free_symbols}
     # exact substitution first (the auditor's UO-02): a pole such as 1/(m_Zp² − 4m_χ²) at m_Zp = 2m_χ, or 0/0, is complex
-    # infinity or undefined there, where evalf(subs=…) returns a large finite artefact (−2.2 × 10¹²⁷)
-    exact = parsed.xreplace({k: sympy.Float(v) for k, v in values.items()})
+    # infinity or undefined there, where evalf(subs=…) returns a large finite artefact (−2.2 × 10¹²⁷). Each input is
+    # substituted as the rational its stored binary value is (UO-14: at working precision 1/(x² − y), x = 0.1 and
+    # y = 0.010000000000000002, rounded its denominator to zero, though it is finite as stored). The policy: a value
+    # that is finite at the inputs as stored is computed, however near a pole; one infinite or undefined there, or
+    # one that overflows, is refused (NotFinite). A factor the formula cancels algebraically (x·(1/x)) is cancelled.
+    exact = parsed.xreplace({k: sympy.Rational(v) for k, v in values.items()})
     if exact.has(sympy.zoo, sympy.nan, sympy.oo, -sympy.oo) or exact.is_finite is False:
         raise NotFinite(f"{expression!r} is not finite at these values (a pole or an undefined value)")
-    result = complex(parsed.evalf(subs=values))
+    result = complex(exact.evalf())                  # the number from the inputs as stored, too (UO-14)
     if not (math.isfinite(result.real) and math.isfinite(result.imag)):
         raise NotFinite(f"{expression!r} is not finite at these values ({result})")
     if allow_complex:

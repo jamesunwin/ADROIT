@@ -49,6 +49,7 @@ DOI = re.compile(rf"(?<![\w/])({DOI_BODY})")
 URL = re.compile(r"<?https?://(?:[^\s<>\"'()\[\]]|\([^\s<>\"'()\[\]]*\))+>?", re.I)
 LINK = re.compile(r"\[([^\]]*)\]\(\s*<?((?:[^()\s<>]|\([^()\s<>]*\))+)>?\s*\)")    # Markdown: [label](target)
 ANCHOR = re.compile(r"<a\s[^>]*?href\s*=\s*[\"']([^\"']+)[\"'][^>]*>.*?</a\s*>", re.I | re.S)     # HTML: <a href>
+ANCHOR_TAG = re.compile(r"<a\s[^>]*>|</a\s*>", re.I)                                   # an anchor's tags only
 ARXIV_AT = re.compile(r"arxiv\.org/(?:abs|pdf|html|format)/(\d{4}\.\d{4,5}|(?:hep-(?:ph|th|ex|lat)|astro-ph|"
                       r"nucl-(?:th|ex)|gr-qc)(?:\.[A-Z]{2})?/\d{7})(?:v\d+)?", re.I)
 DOI_AT = re.compile(DOI_BODY)
@@ -85,7 +86,8 @@ def find(text: str) -> list[Reference]:
     for target, at in _targets(text):
         for kind, key in _in_link(target):
             add(kind, key, at)
-    bare = URL.sub(lambda m: " " * len(m.group(0)), ANCHOR.sub(lambda m: " " * len(m.group(0)), text))
+    # an anchor's tags (its target and attributes) are masked, its visible label read (AL8-01)
+    bare = URL.sub(lambda m: " " * len(m.group(0)), ANCHOR_TAG.sub(lambda m: " " * len(m.group(0)), text))
     for kind, pattern in PATTERNS:
         for match in pattern.finditer(bare):
             add(kind, match.group(1), match.start())
@@ -145,6 +147,22 @@ def _links_removed(text: str, allowed: set[str]) -> str:
     text = ANCHOR.sub(lambda m: REMOVED if unconfirmed(m.group(1)) else m.group(0), text)
     text = LINK.sub(lambda m: REMOVED if unconfirmed(m.group(2)) else m.group(0), text)
     return URL.sub(bare, text)
+
+
+TAG = re.compile(r"</?(?:a|span|b|i|em|strong|sub|sup|code|small|font|u|s|mark|abbr|cite|q|div|p|br)(?:\s[^<>]*)?/?>",
+                 re.I)
+
+
+def visible(text: str) -> str:
+    """Agent text as it renders (B1-04: ``arXiv:9999.<span>12345</span>`` and ``9999&#46;12345`` render as an identifier
+    that neither the cleaning nor the gate had read): each HTML anchor a Markdown link to its target, its label as
+    shown; every other inline HTML tag removed; entities decoded."""
+    import html
+
+    def link(m: re.Match) -> str:
+        label = html.unescape(TAG.sub("", m.group(0)[m.group(0).index(">") + 1:m.group(0).rindex("<")]))
+        return f"[{label}]({html.unescape(m.group(1))})"
+    return html.unescape(TAG.sub("", ANCHOR.sub(link, text)))
 
 
 def _normal(title: str) -> list[str]:
@@ -276,6 +294,15 @@ def parse_search(atom: str) -> list[Reference]:
     return out
 
 
+def _same_arxiv(returned: str, requested: str) -> bool:
+    """Whether arXiv's answer is the requested paper: the same identifier whatever its version and case (B34R3-02: a
+    case-sensitive comparison had not matched math.GT/0309136v3 to its request, and splitting at the first "v" had cut
+    an archive such as solv-int)."""
+    def identity(i: str) -> str:
+        return re.sub(r"v\d+$", "", i.strip().lower())
+    return identity(returned) == identity(requested)
+
+
 def parse_arxiv(atom: str, ids: list[str]) -> dict[str, Reference]:
     """Entries of an arXiv API response, keyed by the requested identifier."""
     out = {}
@@ -283,8 +310,8 @@ def parse_arxiv(atom: str, ids: list[str]) -> dict[str, Reference]:
     for entry in ET.fromstring(atom).iter(f"{ATOM}entry"):
         url = (entry.findtext(f"{ATOM}id") or "").strip()
         title = " ".join((entry.findtext(f"{ATOM}title") or "").split())
-        key = next((i for i in ids if url.rstrip("/").split("/abs/")[-1].split("v")[0] == i.split("v")[0]
-                    or url.endswith(i)), None)
+        returned = url.rstrip("/").split("/abs/")[-1]
+        key = next((i for i in ids if _same_arxiv(returned, i)), None)
         if key is None or not title or title.lower() == "error":
             continue
         published = entry.findtext(f"{ATOM}published") or ""
@@ -379,7 +406,7 @@ def clean(text: str, confirmed: list[Reference]) -> str:
     """Agent text fit for a report: every identifier not confirmed in ``confirmed`` removed (a link to it whole, its
     label with it: LT16-01), and every author–year citation."""
     allowed = {r.id for r in confirmed if r.verified}
-    text = _links_removed(text, allowed)
+    text = _links_removed(visible(text), allowed)          # as it renders (B1-04)
     stray = [r.model_copy(update={"verified": False}) for r in find(text) if r.id not in allowed]
     return AUTHOR_YEAR.sub(UNCITED, scrub(text, stray))
 
@@ -387,5 +414,6 @@ def clean(text: str, confirmed: list[Reference]) -> str:
 def unverified_in(text: str, cache: ReferenceCache | None = None, resolver: Resolver | None = None) -> list[str]:
     """The gate's measure: identifiers in a final report that are not confirmed (bare, or as an arXiv or DOI link:
     LT16-01), and author–year citations."""
-    checked = verify(find(text), resolver, cache)
-    return [r.id for r in checked if not r.verified] + AUTHOR_YEAR.findall(text)
+    shown = visible(text)                                  # as it renders (B1-04)
+    checked = verify(find(shown), resolver, cache)
+    return [r.id for r in checked if not r.verified] + AUTHOR_YEAR.findall(shown)

@@ -93,16 +93,20 @@ def _headline(data: object, kind: str = "") -> Headline:
 
 
 FOUND_EXCLUDED = "ALL FOUND EXCLUDED · COVERAGE INCOMPLETE"
+FOUND_EXCLUDED_PENDING = "ALL FOUND EXCLUDED · PENDING"
 
 
 def _words(view: dict) -> str:
     """A verdict's badge words: its level's, or, for a pending one whose every stored thermal solution is excluded,
-    ``FOUND_EXCLUDED`` (the owner, 2026-11-23; ``verdict.all_found_excluded``, read from the stored statuses)."""
+    ``FOUND_EXCLUDED`` (the owner, 2026-11-23; ``verdict.all_found_excluded``, read from the stored statuses), and
+    ``FOUND_EXCLUDED_PENDING`` where it is pending on robustness, not coverage (R8-02)."""
+    from adroit.parameter_space.verdict import robustness_open
     level = view["level"]
     crossings = view.get("crossings")
     if level == "pending" and isinstance(crossings, list) and crossings and all(
             isinstance(c, dict) and c.get("status") == "excluded" for c in crossings):
-        return FOUND_EXCLUDED
+        unresolved = view.get("unresolved") if isinstance(view.get("unresolved"), list) else []
+        return FOUND_EXCLUDED_PENDING if robustness_open(unresolved) else FOUND_EXCLUDED
     return SHORT.get(level, level.replace("_", " ").upper())
 
 
@@ -222,6 +226,7 @@ class Snapshot(NamedTuple):
     damage: str = ""
     content: bytes | None = None
     version: tuple | None = None
+    sha256: str = ""               # a large result's (``large``): the digest of the version read, its bytes not held
 
 
 def snapshot_of(content: bytes, kind: str, version: tuple | None = None) -> Snapshot:
@@ -290,6 +295,116 @@ def headline_of(folder: Path) -> Headline:
     (``held``): an empty one without it; the reason where it cannot be read, or where it is not a result of its kind
     (CS-01: no badge then)."""
     return held(folder).headline()
+
+
+# --- a result larger than ``LIMIT`` (OT-06, 2026-12-01) --------------------------------------------------------------
+# A full-size scan's result is tens of MB (the owner's B − L run: 83 MB), and the list had named every one damaged,
+# with no badge. Its headline is read from a reduced copy instead: the fields the headline and the list's facts read
+# (``reduced``), the heavy per-point evaluations left out (``HEAVY``), kept in ADROIT's own cache (never in the study's
+# folder) by the result's SHA-256 with the verdict of its full validation (``unlike``). The first read of a version
+# reads and validates it whole, once; later ones hash it in a stream and use the copy.
+# Every field but the request is kept, the heavy ones removed at any depth (the auditor's OS-05: a whitelist had dropped a
+# single idea's ``rests_on`` and ``rests_on_tables``, so its headline's certification was read from other claims);
+# ``SCHEMA`` names the copy's form, so a copy of an earlier form is read again, never trusted.
+SCHEMA = 2
+HEAVY = frozenset({"evaluation", "evaluations", "native_constraints", "statistical_limits", "points", "grid",
+                   "densities_at_events", "density", "spectrum"})
+REQUEST = ("experiment", "null_modules", "experimental_profile", "private_limits")
+_LARGE_LOCK = threading.Lock()
+
+
+def _without_heavy(value):
+    if isinstance(value, dict):
+        return {k: _without_heavy(v) for k, v in value.items() if k not in HEAVY}
+    if isinstance(value, list):
+        return [_without_heavy(v) for v in value]
+    return value
+
+
+def reduced(data: object) -> object:
+    """A result without its per-point evaluations (``HEAVY``, at any depth): every other field, which the headline
+    (``headline``) and the list's facts (``annotations.held_facts``) may read; of the request, its experiment, null
+    searches, profile, private limits and model name."""
+    if not isinstance(data, dict):
+        return data
+    out = {k: _without_heavy(v) for k, v in data.items() if k not in HEAVY and k != "request"}
+    request = data.get("request")
+    if isinstance(request, dict):
+        out["request"] = {k: request[k] for k in REQUEST if k in request}
+        spec = request.get("spec")
+        if isinstance(spec, dict) and "name" in spec:
+            out["request"]["spec"] = {"name": spec["name"]}
+    return out
+
+
+def _streamed_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as stream:
+        for block in iter(lambda: stream.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def large(path: Path, version: tuple, kind: str) -> Snapshot:
+    """The ``snapshot`` of a result larger than ``LIMIT``, as its reduced copy (``reduced``), for its headline and the
+    list's facts; the damage its full validation found, as ``unlike`` says it; or why it could not be read. The file
+    must be the version the list read before and after it is hashed (or read), else it changed while read."""
+    import os
+    from adroit.core import file_reads
+    from adroit.core.config import get_settings
+    from adroit.core.durable import reason, write_atomic
+
+    def same() -> bool:
+        try:
+            return file_reads.identity(os.stat(path)) == version
+        except OSError:
+            return False
+    try:
+        if not same():
+            return Snapshot(kind=kind, damage="its result changed while it was read; read again")
+        digest = _streamed_sha256(path)
+        if not same():
+            return Snapshot(kind=kind, damage="its result changed while it was read; read again")
+        cache = (Path(get_settings().data_dir) / "cache" / "study-headlines" /
+                 f"{digest}.{kind or 'any'}.v{SCHEMA}.json")
+        with _LARGE_LOCK:                                  # one full read at a time, of a version not cached yet
+            kept = None
+            if cache.exists():
+                try:
+                    kept = json.loads(cache.read_text())
+                except (OSError, ValueError):
+                    kept = None
+            if not _kept(kept, digest):
+                content = path.read_bytes()
+                if hashlib.sha256(content).hexdigest() != digest:
+                    return Snapshot(kind=kind, damage="its result changed while it was read; read again")
+                try:
+                    data = json.loads(content)
+                except ValueError as error:
+                    return Snapshot(kind=kind, damage=f"its result cannot be read ({reason(error)})", version=version)
+                why = unlike(content, kind) if data is not None else ""
+                kept = {"schema": SCHEMA, "sha256": digest, "damage": why, "data": None if why else reduced(data)}
+                del content, data
+                try:
+                    write_atomic(cache, json.dumps(kept).encode())
+                except OSError:
+                    pass                                   # kept for this read only
+    except OSError as error:
+        return Snapshot(kind=kind, damage=f"its result cannot be read ({reason(error)})", version=version)
+    if kept["damage"]:
+        return Snapshot(kind=kind, damage=kept["damage"], version=version, sha256=digest)
+    return Snapshot(kept["data"], kind, version=version, sha256=digest)
+
+
+def _kept(kept: object, digest: str) -> bool:
+    """Whether a cached copy is one of this version, in this form, whole (the auditor's OS-07: a copy holding only its
+    digest had raised): any other is a miss, and the result is read again."""
+    if not isinstance(kept, dict) or kept.get("schema") != SCHEMA or kept.get("sha256") != digest:
+        return False
+    damage, data = kept.get("damage"), kept.get("data", ...)
+    if not isinstance(damage, str):
+        return False
+    return data is None if damage else isinstance(data, dict)
 
 
 def headline_from(found: Snapshot) -> Headline:

@@ -255,3 +255,33 @@ def test_a_resumed_judgement_is_certified_under_the_present_policy(toy, tmp_path
     point.save("cuts-points", "0", saved)
     again, _ = v.verdict_pair(result, checkpoint=point)
     assert again.crossings and all(c.certificate.policy == POLICY for c in again.crossings)
+
+
+def test_a_result_pending_on_robustness_is_not_labelled_coverage_incomplete() -> None:
+    """R8-02 (1.0.2): a result pending on D35's O(1) relic disagreement, every crossing excluded, had been labelled
+    "EVERY THERMAL SOLUTION FOUND IS EXCLUDED (COVERAGE INCOMPLETE)" and badged "· COVERAGE INCOMPLETE". The coverage
+    words are kept for a coverage gap; robustness says pending without naming coverage."""
+    from adroit.orchestrator import study_headline, track1
+    verdict = _bl()
+    excluded = [c.model_copy(update={"status": "excluded"}) for c in verdict.crossings]
+    gap = verdict.model_copy(update={"crossings": excluded})
+    robust = gap.model_copy(update={"unresolved": [
+        f"excluded at the nominal target; {v.ROBUSTNESS_OPEN} (×0.4 to ×2.5): viable at 120 GeV at the shifted target"]})
+    assert track1.level_label(gap) == track1.FOUND_EXCLUDED
+    assert track1.level_label(robust) == track1.FOUND_EXCLUDED_PENDING and "COVERAGE" not in track1.level_label(robust)
+    as_saved = lambda x: study_headline.headline({"verdict": json.loads(x.model_dump_json())}, "track1").words  # noqa: E731
+    assert as_saved(gap).startswith(study_headline.FOUND_EXCLUDED)
+    assert as_saved(robust).startswith(study_headline.FOUND_EXCLUDED_PENDING) and "COVERAGE" not in as_saved(robust)
+
+
+def test_theory_band_points_are_counted_apart_from_the_relic_contour_s_crossings() -> None:
+    """R8-03 (1.0.2): a rootless plane with four excluded band points had read "all 4 nominal thermal-relic crossings
+    identified in this scan are excluded"; the roots and the band points are counted and named apart."""
+    c = next(c for c in _bl().crossings if c.status == "excluded")
+    band = [c.model_copy(update={"kind": "theory_band", "status": "excluded"}) for _ in range(4)]
+    words = v._found_words(band, "excluded")
+    assert words.startswith("all 4 theory-band points (unrooted grid samples) identified in this scan are excluded")
+    assert "nominal thermal-relic crossing" not in words
+    mixed = v._found_words([c.model_copy(update={"status": "excluded"})] * 2 + band, "excluded")
+    assert mixed.startswith("all 2 nominal thermal-relic crossings and 4 theory-band points (unrooted grid samples) "
+                            "identified in this scan are excluded")

@@ -616,12 +616,18 @@ def _flat(a: float, b: float) -> bool:
 def velocity_scales(cls, p) -> list[float]:
     """Each annihilation pole's velocity scale, smallest first: the relative speed at which s − M² changes by the pole's
     distance from the threshold or its width (s ≈ 4m² + m²v²), √max(|4m² − M²|, MΓ)/m. The poles are the class's
-    ``annihilation_poles`` (the dark matter pair's own s-channel), else its ``resonances``."""
+    ``annihilation_poles`` (the dark matter pair's own s-channel), else its ``resonances``. m is the dark matter's
+    physical mass where the class states one (``dark_matter_mass``: a generic model's scan coordinate may be a coupling,
+    and mixing shifts its mass), else the point's m_χ (AL9-01)."""
     poles = (cls.annihilation_poles(p) if hasattr(cls, "annihilation_poles") else
              cls.resonances(p) if hasattr(cls, "resonances") else [])
-    m = getattr(p, "m_chi", None)
+    own = getattr(cls, "dark_matter_mass", None)
+    m = float(own(p)) if callable(own) else getattr(p, "m_chi", None)
     if not poles or not m:
         return []
+    if not (math.isfinite(m) and m > 0.0):
+        raise CMBUnresolved(f"the dark matter's mass at this point is not a positive number ({m}); "
+                         "the annihilation poles' velocity scales cannot be formed")
     return sorted(math.sqrt(max(abs(4.0 * m * m - mass * mass), mass * width)) / m for mass, width in poles
                   if mass > 0)
 

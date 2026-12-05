@@ -41,8 +41,26 @@ async def test_library_lists_pinned_versions_and_links_both_tracks(user:User,tmp
     await user.should_see(r.spec.name)
     await user.open('/models/view?'+urlencode({'reference':r.reference}))
     await user.should_see('Constrain this model')
-    await user.should_see('Signal best fits with this model')
+    await user.should_see('Explain a signal with this model')         # OT-10: not Signal best fits
+    await user.should_not_see('Signal best fits with this model')
     await user.should_see('Refine as a new revision')
+
+
+async def test_the_model_page_leads_to_explain_a_signal_with_its_revision_loaded(user:User,tmp_path):
+    """OT-10 (1.0.2): a model's page leads to Explain a signal, the revision chosen in its picker and its benchmark in
+    the editor, pinned by its reference as Track 1's link is."""
+    from nicegui import ui
+    r=stored()
+    build_pages(tmp_path/'runs')
+    await user.open('/models/view?'+urlencode({'reference':r.reference}))
+    link=next(e for e in user.find(kind=ui.link).elements if e.text.startswith('Explain a signal with this model'))
+    assert link.props['href']=='/new/single?'+urlencode({'catalog':r.reference})
+    await user.open(link.props['href'])
+    await user.should_see('Explain a signal')
+    picker=next(e for e in user.find(kind=ui.select).elements if e.props.get('label')=='a model from the library')
+    assert picker.value==r.reference
+    editor=next(e for e in user.find(kind=ui.textarea).elements)
+    assert r.spec.name in editor.value
 
 async def test_the_model_page_typesets_the_model_and_says_why_a_track_cannot_run(user:User,tmp_path):
     """The owner (2026-10-13): the model as a Lagrangian and a field table, not code; and why a track is unavailable."""
@@ -92,7 +110,9 @@ async def test_catalog_track1_launch_is_pinned_and_reviewed(user:User,tmp_path,m
     await user.open('/new/track1?'+urlencode({'catalog':r.reference}))
     await user.should_see('Scan setup: active coordinates')
     user.find(marker='run_model_scan').click()
-    await user.should_see('Run: model')
+    # Scan runs the setup check first (off the event loop); in a cold process that takes about 9 s, beyond the suite's
+    # 4 s default, so the test had failed alone and passed in a warm run (1.0.2: the deferred list's "Intermittent")
+    await user.should_see('Run:', retries=600)
     assert calls[0][1]==r.reference and '--approved-model-hash' in calls[0]
 
 async def test_catalog_track2_uses_selected_revision(user:User,tmp_path,monkeypatch):
@@ -274,7 +294,7 @@ async def test_the_signal_pages_offer_the_standard_librarys_runnable_models(user
         listed = standard_options(track)
         assert STANDARD + 'scalar_mediator' in listed and STANDARD + 'higgsino' in listed
         assert STANDARD + 'two_hdm_a' in listed                       # its complete benchmark (OB-11)
-        assert STANDARD + 'inelastic_dark_photon' not in listed       # it cannot be computed here, and says why
+        assert STANDARD + 'inelastic_dark_photon' in listed           # computed with its splitting since SM-01
         assert list(model_choices(track))[:len(listed)] == list(listed)
     spec = standard_spec('scalar_mediator')
     assert support(spec)['numerically_declared'] and {c.name: c.value for c in spec.couplings} == {'g_chi': 1.0,
@@ -379,21 +399,21 @@ def _offered() -> list[str]:
 
 def test_every_standard_model_with_a_recoil_spectrum_is_offered_and_hands_over_its_exact_benchmark():
     """OB-11 (the owner, 2026-11-24): every standard model Explain a signal and Signal best fits can compute is offered
-    (24 of 27), and the typed model a choice hands over is the entry's complete benchmark, value for value; the three
-    the pages cannot compute are named with why."""
+    (25 of 27; the inelastic dark photon since SM-01, 1.0.2), and the typed model a choice hands over is the entry's
+    complete benchmark, value for value; the two the pages cannot compute are named with why."""
     from adroit.core.model_spec import ModelSpec
     from adroit.parameter_space import library
     from adroit.ui.model_library import STANDARD, choice_yaml, standard_options, standard_unsupported
     offered = _offered()
-    assert len(offered) == 24 and len(library.ENTRIES) == 27
+    assert len(offered) == 25 and len(library.ENTRIES) == 27
     for track in ('track1', 'track2'):
         assert list(standard_options(track)) == [STANDARD + i for i in offered]
     for entry_id in offered:
         handed = ModelSpec.model_validate(yaml.safe_load(choice_yaml(STANDARD + entry_id)))
         assert handed == library.entry(entry_id).benchmark_spec()
     note = standard_unsupported()
-    assert all(library.entry(i).title in note for i in ('inelastic_dark_photon', 'higgs_portal_dirac_cpv',
-                                                         'lepton_portal_muR'))
+    assert all(library.entry(i).title in note for i in ('higgs_portal_dirac_cpv', 'lepton_portal_muR'))
+    assert library.entry('inelastic_dark_photon').title not in note
 
 
 async def test_explain_a_signal_shows_and_submits_each_standard_benchmark(user: User, tmp_path, monkeypatch):

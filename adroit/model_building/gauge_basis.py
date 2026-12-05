@@ -355,14 +355,22 @@ def _four_component(gb: GaugeBasis, term: ModelTerm, c: Contraction, a: int, b: 
     if alpha is None:
         raise GaugeBasisError(f"a fermion bilinear with lorentz {term.lorentz!r} is not a mass or Yukawa term")
     fa, fb = (gb.spec.field(c.occurrences[x][0]) for x in (a, b))
+    written_barred = bool(c.occurrences[a][1])           # a conjugated as written (else two self-conjugate fields)
     def barred(ma: int) -> list[tuple[int, float]]:
         if not fa.self_conjugate:
             return [(gb.comp.weyl_index[(fa.name, "eta", ma)], 1.0)]
+        if not written_barred:                           # X X S: its tensor pairs the two by the metric already (UO-10)
+            return [(gb.comp.weyl_index[(fa.name, "xi", ma)], 1.0)]
         metric = su2_metric(fa.charges.su2)
         return [(gb.comp.weyl_index[(fa.name, "xi", m)], metric[ma, m]) for m in range(fa.charges.su2)
                 if metric[ma, m]]
     def own(f, m: int, want: str) -> int:
         return gb.comp.weyl_index[(f.name, "xi" if f.self_conjugate else want, m)]
+    def conjugated(mb: int) -> list[tuple[int, float]]:
+        """The h.c.'s conjugate of b's component: the metric's (``_conjugate``, L-3) only where the barred field is
+        written conjugated; for two self-conjugate fields written without (a metric-paired Majorana Yukawa X X S) ξ_m
+        itself, whose tensor carries the metric already (UO-10)."""
+        return _conjugate(gb, fb, mb) if written_barred else [(own(fb, mb, "eta"), 1.0)]
     for ma in range(c.su2.shape[a]):
         for mb in range(c.su2.shape[b]):
             p = _contracted(gb, c, {a: ma, b: mb}, scalars)
@@ -373,7 +381,7 @@ def _four_component(gb: GaugeBasis, term: ModelTerm, c: Contraction, a: int, b: 
                 for ia, weight in barred(ma):
                     _add_fermion_poly(gb, ia, ib, {key: k * alpha * weight * v for key, v in p.items()})
             if term.plus_hc and beta:                    # the h.c.: b's component conjugated, a's unbarred
-                for ib2, weight in _conjugate(gb, fb, mb):
+                for ib2, weight in conjugated(mb):
                     _add_fermion_poly(gb, ib2, own(fa, ma, "xi"),
                                       {key: np.conj(k * beta * v) * weight for key, v in p.items()})
 

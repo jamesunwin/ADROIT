@@ -47,6 +47,14 @@ newer_results: later results on the same physics, from literature_search and you
 "superseded" only when the same collaboration published a later analysis of the same physics (more exposure, a new
 analysis, an erratum); "stronger_elsewhere" for a stronger limit from another experiment; "related" otherwise.
 Give an arXiv identifier only when you are sure of it; never invent one; leave the list empty if you know none.
+rests_on (on a failed right_limit or dataset_overlap, and on a defect): the arXiv identifier of a newer paper, and only
+when that newer paper superseding this one is the failure's sole reason; list it in newer_results as "superseded". It
+is never the record's own source, and never on the checks of the record against its own source (imported_correctly,
+source_values, source_units_axes, confidence_construction, benchmark_assumptions, digitisation_uncertainty), where a
+newer paper excuses nothing: ADROIT rejects any other declaration. Leave it empty for any
+problem with the record against its own source (a value, unit, confidence level, condition or reading that differs),
+and report such a problem as its own defect even where a newer paper also exists. Citing the record's own source in a
+location is not rests_on.
 compared_against: what you compared (the literature search's papers by identifier, the library records, your own
 knowledge). knowledge_cutoff: the date your own knowledge ends, as you know it.
 Every reason cites the source location it relied on. Be strict: a person relies on this check.'''.format(
@@ -61,6 +69,8 @@ class CheckItem(StrictModel):
     passed: bool
     reason: str
     location: str = ""
+    # the newer paper whose superseding this one is the failure's sole reason (B2-01): declared, never inferred
+    rests_on: str = ""
 
 
 class Defect(StrictModel):
@@ -70,6 +80,7 @@ class Defect(StrictModel):
     record_says: str = ""
     source_says: str = ""
     location: str = ""
+    rests_on: str = ""                    # as CheckItem.rests_on
 
 
 class NewerResult(StrictModel):

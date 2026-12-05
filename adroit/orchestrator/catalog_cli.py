@@ -175,6 +175,50 @@ def step(session:str,kind:str=typer.Option(...,'--kind',help='idea, tex, image o
             typer.echo('\n'.join(cap_options('models',session,error.required,error.spent,error.budget)))
         raise typer.Exit(code) from None
 
+@app.command('coordinates')
+def coordinates(reference: str):
+    """What the generic route's m_med can be tied to for a library model (``adroit track1 --tie``), each with its
+    benchmark value (OT-01). $0."""
+    from adroit.orchestrator.plane_choice import coordinates as found
+    for c in found(Catalog().load(reference).spec):
+        typer.echo(f"{c['name']}: {c['what']} (benchmark {c['benchmark']:g})")
+
+
+@app.command('plane')
+def plane(session: str, reference: str,
+          budget: float = typer.Option(0., '--budget', min=0, max=10, help="dollars: the session's cap as started "
+                                       "or last raised"),
+          out: Path | None = typer.Option(None, '--out', help='folder for plane.json (optional)')):
+    """The model builder's choice of Track 1's plane for a library model on the generic route (OT-01): paid, under the
+    intake session's cap. The proposal is validated deterministically (its m_med one of the model's coordinates, its
+    axes valid for that engine) and saved; nothing is scanned. Prints the form's link and the command that scans it."""
+    from adroit.orchestrator import plane_choice
+    service = Intake()
+    try:
+        from adroit.core.durable import not_a_study
+        not_a_study(out)                        # before anything is spent (DJ-01)
+        s = service.session(session)
+        if budget != s.budget:
+            raise ValueError('paid commands must supply the originally approved session --budget')
+        from adroit.agents.llm import preflight
+        from adroit.orchestrator.preflight import show, start_line
+        show(start_line(s.model, s.budget))
+        with preflight(show):
+            choice = plane_choice.propose(service, session, reference)
+        session_export(out, service, session, {'plane.json': choice.model_dump_json(indent=1)})   # with its requests
+        typer.echo(f"The model builder's plane: m_med is {choice.tie}; x {choice.x}; y {choice.y}")
+        typer.echo(f"Why: {choice.reason}")
+        typer.echo(f"Open it in Track 1's form, to see and edit before scanning: {plane_choice.form_link(choice)}")
+        typer.echo(f"Or scan it: {plane_choice.command(choice)}")
+        _money(service, session)
+    except Exception as error:
+        record_requests(out, service, session, ('plane.json',))      # only if it sent a request, or the folder is its own
+        from adroit.orchestrator.stops import stop
+        message, code = stop(error, 'Plane choice', 'Nothing was scanned; the session keeps its receipts.')
+        typer.echo(message)
+        raise typer.Exit(code) from None
+
+
 @app.command('draft')
 def show_draft(session:str,step:str):
     """A saved intake draft (JSON) and, for each candidate, its model identity and approval command. $0."""

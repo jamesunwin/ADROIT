@@ -100,10 +100,13 @@ activity page lists them as cards with what went wrong in plain words and the ac
 | budget stopped (nothing beyond the cap was sent) | the cap command the run printed, then run again |
 | a data set, tool or backend is missing | the exact `adroit setup` command |
 | an input was refused | back to the form, or review the inputs in a reanalysis |
-| interrupted (cancelled, or the process ended without a word) | Resume from the completed checkpoints (Track 1), else run again |
+| interrupted (cancelled, or the process ended without a word) | Resume from the completed checkpoints (Constrain a model, Explain a signal), else run again |
+| interrupted, its calculation's processes possibly still running (its leader ended, not proven its own) | they are named, never stopped by ADROIT; Resume once they have ended |
 | failed otherwise | the log's last lines, and the run's form again to start over (nothing is guessed about the cause) |
 
-Only a Constrain-a-model run that kept a checkpoint can be continued; the card of any other says so. A run that ended
+A Constrain-a-model or Explain-a-signal run that kept a checkpoint can be continued, from its card on the Activity page
+or from its live view (**Resume constraining the model**, **Resume explaining the signal**; Explain a signal's fit is
+computed again and its plane continues from its checkpoints); the card of any other says so. A run that ended
 without a study can be deleted (**Delete this run**, on its card and in the Studies page's "Runs that ended without a
 study"): a window says what goes; nothing is deleted while it, or any run inside its folder, still runs, or has a
 calculation that still runs after its run ended, or if it ran in a batch; and its paid-call records are kept. The full log is one click away on each run's live view.

@@ -18,6 +18,9 @@ from nicegui import app, ui
 from adroit.core.config import get_settings
 
 
+
+STUDY_TIMEOUT_S = 120.0     # a large study's page is read off the event loop, then built (OB-01)
+
 def build_pages(runs_dir: str | Path | None = None, records_path: str | Path | None = None) -> Path:
     """Register every page on a runs directory; returns it (``records_path``: the records file the review writes)."""
     from adroit.constraints import database, review
@@ -60,9 +63,9 @@ def _result_pages(root: Path, sources: Path | None, target: Path) -> None:
     def studies_list() -> None:
         pages.studies_page(root)
 
-    @ui.page("/study")
-    def study(path: str = "") -> None:
-        pages.study(root, path)
+    @ui.page("/study", response_timeout=STUDY_TIMEOUT_S)
+    async def study(path: str = "") -> None:
+        await pages.study_async(root, path)        # without holding the server while it reads (OB-01)
 
     @ui.page("/study/point")
     def study_point(path: str = "", point: str = "", sha256: str = "", evidence: str = "", report: str = "",
@@ -86,8 +89,9 @@ def _run_pages(root: Path) -> None:
     from adroit.ui import wizards
 
     @ui.page("/new/track1")
-    def new_track1(model: str = "",catalog:str='',portal:str='',limits:str='',discovery:str='',survey:str='') -> None:
-        wizards.track1(root, model,catalog,portal,limits,discovery,survey)
+    def new_track1(model: str = "",catalog:str='',portal:str='',limits:str='',discovery:str='',survey:str='',
+                   tie:str='',x:str='',y:str='') -> None:
+        wizards.track1(root, model,catalog,portal,limits,discovery,survey,tie=tie,x=x,y=y)
 
     @ui.page("/new/track2")
     def new_track2(catalog:str='',anomaly:str='') -> None:
@@ -117,8 +121,8 @@ def _run_pages(root: Path) -> None:
     # purpose unclear from its page; deferred to 1.0.2 (the deferred list, OR-03). Its studies still open.
 
     @ui.page("/new/single")
-    def new_single() -> None:
-        wizards.single(root)
+    def new_single(catalog: str = "") -> None:
+        wizards.single(root, catalog)
 
     @ui.page("/new/anomaly")
     def new_anomaly(record: str = "") -> None:
@@ -162,6 +166,11 @@ def _library_pages(root: Path) -> None:
     def experimental_revision(reference:str):
         from adroit.ui.experimental_library import revision_page
         revision_page(root,reference)
+
+    @ui.page('/experiments/record_check')
+    def record_check_session(session:str):
+        from adroit.ui.record_check import session_page
+        session_page(root,session)
 
     @ui.page('/experiments/session')
     def experimental_session(session:str):

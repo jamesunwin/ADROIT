@@ -30,3 +30,20 @@ async def test_an_exported_agent_search_leads_with_its_own_significance(user: Us
     await user.should_see("Global significance over everything searched and tried, the agent-led search's variants "
                           "included: 0.42σ (p = 3.40e-01). The global significance given apart (global_z, global_p_toys, "
                           "global_method) is the fixed scan's, over its own candidates.")
+
+
+def test_a_combined_bundle_shows_the_halo_comparison_s_own_significance_in_its_row() -> None:
+    """PU-04 (1.0.2): with an agent search and a halo comparison both saved, the comparison's row had said "its
+    significance is given above", where the line above is the agent search's. Its row shows its own value; alone, the
+    comparison is the widest search and its row points above."""
+    agent = {"global_z": 0.42, "global_p_toys": 0.34}
+    halo = {"global_z": 1.7, "global_p_toys": 0.045, "global_toys": 2000,
+            "runs": [{"label": "SHM"}, {"label": "SHM++"}]}
+    rows = dict(signal.summary_rows({"agent_search": agent, "halo_scan": halo, "best": "O1"}))
+    assert rows["agent_search"] == "its significance is given above"
+    assert rows["halo_scan"].startswith("global significance over every candidate at every halo model compared "
+                                        "(SHM, SHM++): 1.70σ") and "4.50e-02" in rows["halo_scan"]
+    assert rows["best"] == "O1"
+    alone = dict(signal.summary_rows({"halo_scan": halo}))
+    assert alone["halo_scan"] == "its significance is given above"
+    assert signal.scope_text(None, halo).startswith("Global significance over every candidate at every halo model")

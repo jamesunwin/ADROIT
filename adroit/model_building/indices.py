@@ -417,7 +417,10 @@ def default_contraction(spec: ModelSpec, term: ModelTerm) -> Contraction:
     if len(live) > 2 and _invariant_count(spec, live) != 1:
         raise IndexError_(f"the term {label} has {_invariant_count(spec, live)} independent gauge contractions: "
                           "state its indices (ModelTerm.indices)")
-    return Contraction(occ, tensors["su2"], tensors["colour"], tuple(numeric))
+    c = Contraction(occ, tensors["su2"], tensors["colour"], tuple(numeric))
+    if numeric and np.linalg.norm(_symmetrised(c)) < INVARIANT_TOLERANCE:
+        raise IndexError_(f"the term {label} vanishes: its identical fields cancel its only gauge invariant")
+    return c
 
 
 INVARIANT_TOLERANCE = 1e-9
@@ -425,9 +428,13 @@ INVARIANT_TOLERANCE = 1e-9
 
 def unique_invariant(spec: ModelSpec, occ: list[tuple[str, bool]], group: str) -> np.ndarray | None:
     """The one invariant tensor of a group over the occurrences' representations, or None where there is none or more
-    than one: the null space of Σ_k G_k^a acting on slot k, for every generator a (``check_invariant``'s condition),
-    symmetrised over identical occurrences. Its phase makes the largest entry real and positive, and it has unit norm
-    (Σ|C|² = 1): the coupling multiplies that normalisation, which the term's text states."""
+    than one: the null space of Σ_k G_k^a acting on slot k, for every generator a (``check_invariant``'s condition).
+    It is not symmetrised over identical occurrences here: a one-dimensional invariant is symmetric or antisymmetric
+    under their exchange, and for identical fermions in two groups only the joint exchange counts (ε_ij ε_abc Qx Qx Sx:
+    each group's tensor antisymmetric, their product symmetric), so the term's whole SU(2) × colour tensor is
+    symmetrised where it is used, and refused there if it cancels (``default_contraction``; UO-11). Its phase makes the
+    largest entry real and positive, and it has unit norm (Σ|C|² = 1): the coupling multiplies that normalisation,
+    which the term's text states."""
     fields = [spec.field(name) for name, _ in occ]
     sizes = [f.charges.su2 if group == "su2" else COLOUR_DIM[f.charges.su3] for f in fields]
     total = int(np.prod(sizes))
@@ -450,13 +457,7 @@ def unique_invariant(spec: ModelSpec, occ: list[tuple[str, bool]], group: str) -
     if null.shape[0] != 1:
         return None
     tensor = null[0].reshape(sizes)
-    c = Contraction(occ, tensor if group == "su2" else np.ones([1] * len(occ)),
-                    tensor if group == "colour" else np.ones([1] * len(occ)))
-    tensor = _symmetrised(c)
-    tensor = tensor.reshape(tensor.shape[:len(occ)]) if group == "su2" else tensor.reshape(tensor.shape[len(occ):])
     norm = np.linalg.norm(tensor)
-    if norm < INVARIANT_TOLERANCE:
-        return None                                      # identical occurrences cancel it
     flat = tensor.ravel()
     lead = flat[np.argmax(np.abs(flat))]
     tensor = tensor * (abs(lead) / lead) / norm

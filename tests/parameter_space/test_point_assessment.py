@@ -19,11 +19,18 @@ def _vector() -> list[Crossing]:
     return [Crossing.model_validate(c) for c in data["pending_crossings"]]
 
 
+def _inside(s: A.SignalAssessment) -> A.SignalAssessment:
+    """A thermal crossing's signal inside the fit's 68% interval at its mass (OT-17's joint criterion)."""
+    return s.model_copy(update={"interval": "inside", "interval_regions": [(0.1, 0.3)]})
+
+
 def _assessment(signal="meets", thermal="satisfied", experimental="not_excluded", regional="allowed_throughout",
-                by=("direct detection",)) -> A.PointAssessment:
+                by=("direct detection",), interval="inside") -> A.PointAssessment:
     s = None if signal is None else A.judge_signal(*{"meets": (-10.0, -12.0), "fails": (-12.0, -12.0),
                                                      "unassessed": (None, -12.0)}[signal], 3.0, experiment="LZ",
                                                    halo="published")
+    if s is not None and s.state != "unassessed":
+        s = s.model_copy(update={"interval": interval})
     return A.PointAssessment(
         signal=s, thermal=A.ThermalAssessment(state=thermal),
         experimental=A.ExperimentalAssessment(state=experimental, halo=A.CENTRE,
@@ -49,6 +56,12 @@ def test_the_signal_criterion_keeps_its_sign_and_its_missing_cases() -> None:
     (dict(signal=None), True, "unresolved_signal"),
     (dict(signal="unassessed"), True, "unresolved_signal"),
     (dict(signal="fails", experimental="excluded"), True, "does_not_explain"),     # failing the signal is not exclusion
+    # OT-17: meeting 2ΔlnL ≥ 1 outside the fit's 68% interval at its mass is not an explanation, nor an exclusion
+    (dict(interval="outside"), True, "outside_interval"),
+    (dict(interval="outside", experimental="excluded"), True, "outside_interval"),
+    (dict(interval="unresolved"), True, "unresolved_signal"),
+    (dict(interval=None), True, "unresolved_signal"),               # a study from before 1.0.2
+    (dict(interval="not_applicable"), True, "explains"),            # no fitted coupling: the signal criterion alone
     (dict(thermal="failed"), True, "not_thermal"),
     (dict(thermal="unknown"), True, "unresolved_thermal"),
     (dict(experimental="excluded", regional="incomplete"), True, "excluded"),
@@ -97,7 +110,7 @@ def test_the_88_gev_point_is_excluded_at_the_centre_not_thereby_throughout() -> 
     a = A.from_crossing(c)
     assert a.experimental.state == "excluded" and a.regional.state == "incomplete"
     assert c.evaluation.ratios["direct detection"] == pytest.approx(1111.33, rel=1e-4)
-    assert A.joint(a.model_copy(update={"signal": A.judge_signal(-1.0, -2.0, 1.0, experiment="x", halo="y")}),
+    assert A.joint(a.model_copy(update={"signal": _inside(A.judge_signal(-1.0, -2.0, 1.0, experiment="x", halo="y"))}),
                    True)[0] == "excluded"
 
 
@@ -127,7 +140,7 @@ def test_a_certificate_blocked_point_is_not_a_joint_explanation() -> None:
     from adroit.orchestrator.single_idea import _with_plane
     c = _certified(excluded=False)
     assert c.status == "pending" and c.certificate.computed_status == "viable"
-    a = A.from_crossing(c, A.judge_signal(-1, -2, 1, experiment="control", halo="fixed"))
+    a = A.from_crossing(c, _inside(A.judge_signal(-1, -2, 1, experiment="control", halo="fixed")))
     assert a.experimental.state == "undecided" and a.experimental.qualifications
     row, why = A.joint(a, True)
     assert row == "unresolved_experiment" and "version" in why                 # the blocking reason, shown
@@ -140,7 +153,7 @@ def test_an_exclusion_with_an_unrelated_open_record_stays_excluded_and_says_so()
     """The positive control: an independently supported direct-detection exclusion is not erased by an incomplete
     gamma-ray record, but its words carry the open prerequisite."""
     c = _certified(excluded=True)
-    a = A.from_crossing(c, A.judge_signal(-1, -2, 1, experiment="control", halo="fixed"))
+    a = A.from_crossing(c, _inside(A.judge_signal(-1, -2, 1, experiment="control", halo="fixed")))
     row, why = A.joint(a, True)
     assert a.experimental.state == "excluded" and row == "excluded"
     assert "direct detection" in why and "open:" in why
@@ -152,7 +165,7 @@ def test_a_certificate_without_its_thermal_checks_is_not_thermal() -> None:
     c = Crossing(point=Point(m_chi=100, m_med=1000, g_chi=.1, g_q=.1), status="viable", kind="contour",
                  certificate=Certificate(claim_kind="thermal_solution", scope="one point", policy=POLICY,
                                          computed_status="viable", checks=[]))
-    a = A.from_crossing(c, A.judge_signal(-1, -2, 1, experiment="control", halo="fixed"))
+    a = A.from_crossing(c, _inside(A.judge_signal(-1, -2, 1, experiment="control", halo="fixed")))
     assert a.thermal.state == "unknown" and any("root" in r for r in a.thermal.reasons)
     assert A.joint(a, True)[0] == "unresolved_thermal"
 
@@ -178,7 +191,7 @@ def _decided_by(deciders: dict[str, bool], records: dict[str, str], region: str 
 
 
 def _signal():
-    return A.judge_signal(-1, -2, 1, experiment="control", halo="fixed")
+    return _inside(A.judge_signal(-1, -2, 1, experiment="control", halo="fixed"))
 
 
 @pytest.mark.parametrize("region", ["", "halo coverage incomplete"])
@@ -448,3 +461,27 @@ def test_a_sample_only_comparison_on_an_unknown_record_decides_nothing(mode) -> 
     assert any("fermi-lat-1506.00013-lines" in p for p in c.pending)
     known = r.model_copy(update={"records": {"fermi-lat-1506.00013-lines": "abc"}})
     assert V.classify(None, known).halo == "excluded throughout the tested halo region"      # the positive control
+
+
+
+def test_a_point_meeting_the_weak_criterion_outside_the_interval_reads_as_such() -> None:
+    """OT-17 (the owner, 2026-11-28: the 68% interval): a thermal solution whose prediction improves on the
+    background by 2ΔlnL = 2 (meets the weak criterion) but whose coupling lies outside the fit's 68% interval at its
+    mass is not a joint explanation; inside it, it is. The bounded fit's regions decide (``interval_at``)."""
+    from types import SimpleNamespace
+    fit = SimpleNamespace(resolved=True, reason="", regions=[SimpleNamespace(low=0.20, high=0.30),
+                                                             SimpleNamespace(low=0.50, high=0.55)])
+    assert A.interval_at(fit, 0.25)[0] == "inside" and A.interval_at(fit, 0.52)[0] == "inside"
+    assert A.interval_at(fit, 0.40)[0] == "outside" and A.interval_at(fit, 0.10)[0] == "outside"
+    assert A.interval_at(SimpleNamespace(resolved=False, reason="at the boundary", regions=[]), 0.25) == \
+        ("unresolved", [], "at the boundary")
+    weak = _assessment(interval="outside")
+    assert weak.signal.state == "meets" and weak.signal.improvement == pytest.approx(4.0)
+    row, why = A.joint(weak, True)
+    assert row == "outside_interval" and "outside the fit's 68% interval" in why and "not an experimental" in why
+    plane = A.SignalPlane(experiment="LZ", halo="h", constraints_halo="h", same_halo=True,
+                          joint_criterion=A.JOINT_CRITERION, crossings=[weak, _assessment(), _assessment()],
+                          joint=[A.joint(x, True)[0] for x in (weak, _assessment(), _assessment())])
+    assert plane.joint == ["outside_interval", "explains", "explains"]
+    assert "3 of 3 thermal crossings meet the signal criterion at h, and 2 of 3 lie inside the fit's 68% interval " \
+           "at their mass (the joint criterion); 2 are joint thermal explanations" in plane.summary()

@@ -71,7 +71,7 @@ async def test_a_slow_setup_check_runs_off_the_page_and_a_stale_answer_is_discar
     await user.should_see('m_chi 20–200 (3 points)', retries=60)
     assert len(seen) >= 2 and seen[-1].startswith('m_chi:20:200')
     user.find(marker='run_model_scan').click()
-    await user.should_see('Run: model', retries=50)
+    await user.should_see('Run:', retries=50)
     assert len(calls) == 1 and 'm_chi:20:200:log:3' in calls[0][0]
 
 
@@ -132,7 +132,7 @@ async def test_scan_runs_every_choice_as_it_stood_when_pressed(user: User, tmp_p
     box = user.find('search arXiv for prior work on this model (free; contacts arxiv.org)').elements.pop()
     box.value = True                                     # changed while the check runs
     release.set()
-    await user.should_see('Run: model')
+    await user.should_see('Run:')
     assert len(calls) == 1 and '--literature' not in calls[0][0]
 
 

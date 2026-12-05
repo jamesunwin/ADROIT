@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.2
+
+An update to 1.0.1: corrections to the relic and constraint calculations for user-built models and to the
+spin-dependent, collider and CMB comparisons; inelastic candidates promoted to models, and the inelastic dark photon in
+Explain a signal; each dwarf galaxy at its own speed; study names, favourites and resumable Explain a signal runs in
+the workbench; and every stored limit table regenerated. What was updated is listed in
+[`docs/release_notes_v1.0.2.md`](docs/release_notes_v1.0.2.md). The paper is
+[arXiv:2611.38197](https://arxiv.org/abs/2611.38197).
+
 ## 1.0.1
 
 A corrective release. It repairs a spin-dependent direct-detection defect that strengthened some exclusions for models

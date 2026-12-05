@@ -45,7 +45,8 @@ def credential_like(data: bytes) -> bool:
     """Whether ``data`` holds a credential's shape (``SECRET``, ``TOKENS``) as it is, with its line breaks removed (a
     token a terminal or a log folded over two lines, raw or JSON-escaped), or percent-decoded (AL3-28)."""
     from urllib.parse import unquote_to_bytes
-    variants = {data, re.sub(rb"[\r\n]+[ \t]*", b"", data), re.sub(rb"(?:\\[rn])+", b"", data)}
+    # a fold JSON-escaped may carry its indentation too, raw or escaped ("\\n    ", "\\r\\n\\t": AL4-16)
+    variants = {data, re.sub(rb"[\r\n]+[ \t]*", b"", data), re.sub(rb"(?:\\[rn])+(?:[ \t]|\\t)*", b"", data)}
     try:
         variants.add(unquote_to_bytes(data))
     except ValueError:
@@ -209,6 +210,10 @@ def local_paths(files: dict[str, bytes]) -> str:
     its first folder exists here (``/Users``, ``/private``, ``/opt``…), so a page's address (``/files/…``) does not."""
     found: set[str] = set()
     for name, data in files.items():
+        if name.endswith(".md"):                    # a report names them in its text too (AL4-16)
+            words = data.decode("utf-8", "replace").split()
+            found.update(w for w in (word.strip("`'\"()[]<>,;:.") for word in words) if _machine_path(w))
+            continue
         if not name.endswith(".json"):
             continue
         try:
@@ -240,8 +245,15 @@ def _texts(value: object):
 
 
 def _machine_path(text: str) -> bool:
+    """An absolute path whose first folder exists here; a first segment the system cannot even look up (longer than
+    a name may be) is none (AL4-16: it had raised OSError and stopped the export)."""
     parts = Path(text).parts
-    return text.startswith("/") and len(parts) > 2 and Path("/", parts[1]).is_dir()
+    if not text.startswith("/") or len(parts) <= 2:
+        return False
+    try:
+        return Path("/", parts[1]).is_dir()
+    except (OSError, ValueError):
+        return False
 
 
 class _Other(ValueError):

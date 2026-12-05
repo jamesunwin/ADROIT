@@ -118,7 +118,9 @@ def test_pandax_around_its_validation_boundaries(monkeypatch, mass, proton_valid
     r, s = sigma_p / L["SD-proton"], sigma_n / L["SD-neutron"]
     if not neutron_valid:
         direct = r * _rate_ratio(PANDAX, "SD-proton", mass, c_n / c_p, NuclearModel.klos)
-        assert out.ratio == pytest.approx(direct, rel=1e-9) and out.ratio_band is None
+        a = dd_channels.RATE_RATIO_ACCURACY                  # its accuracy as its band (V1-03's margin, 1.0.2)
+        assert out.ratio == pytest.approx(direct, rel=1e-9)
+        assert out.ratio_band == pytest.approx((direct * (1 - a), direct * (1 + a)), rel=1e-9)
     else:
         low, high = (math.sqrt(r) - math.sqrt(s)) ** 2, (math.sqrt(r) + math.sqrt(s)) ** 2
         assert out.ratio_band == pytest.approx((low, high)) and out.ratio == pytest.approx(high)
@@ -137,3 +139,24 @@ def test_the_outcome_keeps_the_models_own_cross_section(monkeypatch) -> None:
     factor = dd_channels.single_kind_factor(PANDAX, "SD-proton", 250.0, 1.0)
     assert out.sigma_cm2 == 2e-42 and out.rate_factor == pytest.approx(factor)
     assert out.ratio == pytest.approx(0.2 * factor) and "F = " in out.limit.construction
+
+
+
+@pytest.mark.parametrize("scale, excluded", [(1.10, None), (0.90, None), (1.20, True), (0.80, False)])
+def test_a_single_kind_comparison_within_the_rate_ratio_s_accuracy_is_undecided(monkeypatch, scale, excluded) -> None:
+    """V1-03's margin (1.0.2): the single-kind rate ratio is good to about 15% at the detector level, so a point
+    within 15% of its limit is undecided, named, never excluded or allowed by it; one beyond it is decided."""
+    monkeypatch.setattr(limits, "tolerance", lambda *a: 0.0)
+    monkeypatch.setattr(dd_channels, "single_kind_factor", lambda *a: 2.0)
+    limit = 2.0 * 2e-42 / scale                                # r·F = scale
+    monkeypatch.setattr(limits, "per_module95", lambda kind, mass_gev, excluded=(): (
+        ((PANDAX, limit),) if kind == "SD-proton" else (), ()))
+    channels = [dd_channels.Channel(kind="SD-proton", sigma_cm2=2e-42, sd_p=1.0, sd_n=1.0),
+                dd_channels.Channel(kind="SD-neutron", sigma_cm2=2e-42, sd_p=1.0, sd_n=1.0)]
+    out = dd_channels.compare(channels, 250.0)
+    row = next(c for c in out.channels if c.kind == "SD-proton")
+    assert row.ratio == pytest.approx(scale) and "good to about 15%" in row.uncertainty_note
+    if excluded is None:
+        assert out.excluded is None and any("straddles the limit" in p and "15%" in p for p in out.pending)
+    else:
+        assert out.excluded is excluded or (excluded is False and out.excluded is None)

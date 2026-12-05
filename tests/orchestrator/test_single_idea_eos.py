@@ -80,11 +80,15 @@ def test_a_fitted_thermal_point_the_tables_judge_differently_is_pending(tmp_path
     assert result.level == "viable_pending" and result.thermal_viability == "viable_pending"
 
 
+@pytest.mark.eos_band
 @pytest.mark.needs("eos")
 def test_a_fitted_thermal_point_the_tables_agree_on_stands(tmp_path):
-    """The exclusion far from every root (above 30 GeV): viable at all three tables, the headline viable."""
+    """The exclusion far from every root (above 30 GeV): viable at all three tables, the headline viable. R8-05
+    (1.0.2): under the band's mark, and failing where the band was not assessed (it had passed without a table)."""
     result = _study(tmp_path, excluded_above=30.0)
     assert [b.status for b in result.thermal] == ["viable"] and result.level == "viable"
+    assert set(result.eos_thermal) == {"upper", "lower"}, "the band was not assessed"
+    assert all(b.status == "viable" for points in result.eos_thermal.values() for b in points)
 
 
 @pytest.mark.eos_band
@@ -163,11 +167,11 @@ def _peaked(m: float) -> float:
 
 
 @pytest.mark.parametrize("physical", [False, True])
-@pytest.mark.needs("eos")
-def test_a_refitted_thermal_point_that_fits_is_not_overruled_by_the_coarse_band(tmp_path, physical):
+def test_a_refitted_thermal_point_that_fits_is_not_overruled_by_the_coarse_band(tmp_path, physical, monkeypatch):
     """The RV22 audit's RX22-04 (2026-10-22): fitted at 10 and 30 GeV only (Z = 0.26), the root at 20 GeV refitted to
     Z = 2, viable at all three tables (20, 20.83, 19.23 GeV); the headline said "no fit" from the band alone. Both fit
-    representations."""
+    representations. R8-05 (1.0.2): a nominal case, run with no table installed, as it reads none."""
+    monkeypatch.setattr(relic, "eos_folder", lambda: None)
     result = _study(tmp_path, excluded_above=100.0, masses=(10, 30), z_of=_peaked, physical=physical)
     assert [b.status for b in result.thermal] == ["viable"] and si._fit_state(result.thermal[0]) == "eligible"
     assert result.level == "viable" and result.fit_quality == "fits"

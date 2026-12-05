@@ -28,7 +28,7 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 import numpy as np
 from pydantic import Field, field_validator, model_validator, JsonValue
 
-from adroit.constraints.speeds import DWARF_SPEED, sun_speed   # one definition with Path 2's (AL3-33)
+from adroit.constraints.speeds import DWARF_SPEED, sun_speed  # noqa: F401  one definition with Path 2 (AL3-33)
 from adroit.core.dm_state import ConstraintVerdict, DarkMatterParticle
 from adroit.core.halo_choice import FixedHalo
 from adroit.core.state import StrictModel
@@ -274,7 +274,10 @@ def _icecube(cls, p: Point) -> tuple[bool | None, float | None, str]:
         return None, None, "no annihilation today"
     if not capture.available():                       # never downloaded mid-calculation (the fallback review's D3)
         return None, None, capture.UNAVAILABLE
-    particle = DarkMatterParticle(mass_gev=m)
+    from adroit.parameter_space.physical_fit import splitting_kev
+    # with the engine's splitting: an inelastic-only generic model's interaction is its off-diagonal vertex's (OB-12),
+    # whose capture is inelastic too (``capture.capture_rate`` reads it), never elastic
+    particle = DarkMatterParticle(mass_gev=m, mass_splitting_kev=splitting_kev(cls, p))
     rate = capture.capture_rate(particle, cls.interaction(p), halo=halo_limits.capture_halo())  # at a region's halo
     conjugate = bool(cls.self_conjugate()) if callable(getattr(cls, "self_conjugate", None)) else False
     annihilating = rate * capture.equilibrium_fraction(rate, total, m, self_conjugate=conjugate) / total   # per ⟨σv⟩
@@ -283,7 +286,8 @@ def _icecube(cls, p: Point) -> tuple[bool | None, float | None, str]:
         sigma = database.interpolate_limit(_icecube_limits()[curve], m)
         if sigma is None:
             return None
-        allowed = capture.capture_rate(particle, verdicts._reference("SD_proton", sigma, m))
+        # the published limit's own reference: elastic, whatever the model's splitting (the auditor's OIR-06)
+        allowed = capture.capture_rate(DarkMatterParticle(mass_gev=m), verdicts._reference("SD_proton", sigma, m))
         return annihilating / allowed if allowed > 0 else None
 
     found = mixtures.bound(ICECUBE, sun, m, per_rate)
@@ -291,7 +295,7 @@ def _icecube(cls, p: Point) -> tuple[bool | None, float | None, str]:
 
 
 def _fermi_mixture(cls, p: Point, channels: dict[str, float],
-                   unverified: bool) -> tuple[float | None, SpectralComparison]:
+                   unverified: bool, spectral_channels: dict[str, float] | None = None) -> tuple[float | None, SpectralComparison]:
     """A mixture against the dwarfs: the verified 2015 curves by the conservative mixture rule when it decides,
     else the separate 2024 spectral recast (never both: their data overlap). At the physical mass
     (``searches.dm_mass``; AL2-18: the mixture had been read at the Lagrangian m_χ, 2.887 for 2.598 at 114 GeV)."""
@@ -301,7 +305,8 @@ def _fermi_mixture(cls, p: Point, channels: dict[str, float],
     mixture = fermi_mixture(channels, m, curves, conjugate)
     if mixture.excluded is not None:
         return mixture.ratio, SpectralComparison(record_id=FERMI, why=mixture.why())     # its statement (AL4-12)
-    spectral = spectral_comparison(channels, m, conjugate, unverified, cls, p)
+    spectral = spectral_comparison(spectral_channels if spectral_channels is not None else channels, m, conjugate,
+                                   unverified, cls, p)          # the 2024 recast's own dwarfs' rate (OR-01)
     if spectral.ratio is None:
         spectral = spectral.model_copy(update={"why": f"{spectral.why}; the 2015 curves: {mixture.why()}"})
     return spectral.ratio, spectral
@@ -487,7 +492,9 @@ def _superseded(private_limits: list | None, private_searches: list | None) -> t
 def _gamma_rays(cls: ModelClass, p: Point, unverified: bool) -> tuple[float | None, SpectralComparison]:
     """(prediction / limit, the spectral comparison) against the Fermi-LAT dwarfs; None where undecided."""
     m_dm = searches.dm_mass(cls, p)          # the physical dark-matter mass (the audit's G3/G4-4, G12)
-    channels = cls.sigma_v_today(p, DWARF_SPEED)
+    # each search's rate at its own dwarfs' speeds where their record is admitted, else at the convention (OR-01)
+    from adroit.constraints.speeds import dwarf_channels
+    channels, spectral_channels, approximation = dwarf_channels(lambda v: cls.sigma_v_today(p, v), unverified)
     indirect_reason = searches.today_unknown(cls, p) or (
         cls.spectrum_reference_reason(p) if isinstance(cls,FlavourVectorClass) else "")
     from adroit.constraints import database
@@ -497,7 +504,9 @@ def _gamma_rays(cls: ModelClass, p: Point, unverified: bool) -> tuple[float | No
         else fermi_ratio(channels, m_dm, _fermi_limits())
     spectral = SpectralComparison(why=indirect_reason or fermi_gate)
     if ratio is None and not (indirect_reason or fermi_gate):
-        ratio, spectral = _fermi_mixture(cls, p, channels, unverified)
+        ratio, spectral = _fermi_mixture(cls, p, channels, unverified, spectral_channels)
+    if approximation and ratio is not None:          # said with the result it qualifies (B34-09)
+        spectral = spectral.model_copy(update={"approximation": approximation})
     return ratio, spectral
 
 
@@ -674,6 +683,8 @@ def _evaluate(cls, p: Point, unverified: bool, lhc_result: dict | None, private_
     chi2 = _add_searches(found, native, excluded, values, pending, ratios)
     _same_data(found, ratios)
     flags = _point_flags(cls, p, found)
+    if spectral.approximation:                    # the dwarfs' rate averaged over their own speeds (OR-01; B34-09)
+        flags.append(f"gamma rays (Fermi-LAT dwarfs): {spectral.approximation}")
     stats = _statistics(cls, p, dd, spectral, excluded, ratios)
     result=PointResult(point=p, omega_h2=omega, dd_kind=kind, dd_sigma_cm2=sigma, dd_limit_cm2=limit,
                        photon_limit=spectral.limit, **_certificates(cls, p),

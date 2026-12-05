@@ -7,7 +7,7 @@ from nicegui import ui
 from nicegui.testing import User
 
 from adroit.ui.app import build_pages
-from adroit.ui.wizards import searched_space
+from adroit.ui.wizards import searched_space, searched_words
 from tests.ui.test_auto_approve import capture
 
 
@@ -59,3 +59,34 @@ async def test_explain_a_signal_shows_its_halo_choice(user: User, tmp_path):
     family = next(e for e in user.find(kind=ui.select).elements if e.props.get("label") == "halo family")
     advanced = next(iter(user.find(marker="advanced").elements))
     assert family not in advanced.descendants()              # above the folded options, not inside them
+
+
+def test_the_card_says_what_the_command_searches_for_each_choice_of_models():
+    """PS-07 (1.0.2): the card named the default space even with your own models chosen and the library's space
+    unticked, though the command then searches only your models. It is derived from the same choices now."""
+    from adroit.ui import forms
+    default = searched_words("CDMS II Si (2013)")
+    assert default == searched_space("CDMS II Si (2013)")
+    both = searched_words("CDMS II Si (2013)", 2, "10, 100", True)
+    assert both.startswith(default) and both.endswith("With it: your 2 models, each fitted at 2 masses (10, 100 GeV).")
+    alone = searched_words("CDMS II Si (2013)", 1, "50", False)
+    assert alone.startswith("Only your 1 model, each fitted at 1 mass (50 GeV): the default space is not searched")
+    assert "748 candidates" not in alone
+    command = forms.signal_command("CDMS II Si (2013)", "out", models=["m.yaml"], masses="50", with_library=False)
+    assert "--with-library" not in command and "--model" in command      # the command searches your model alone
+
+
+async def test_the_card_follows_your_models_and_the_library_box(user: User, tmp_path):
+    build_pages(tmp_path / "runs")
+    await user.open("/new/track2")
+    await user.should_see(marker="searched_space")
+
+    def said() -> str:
+        return next(iter(user.find(marker="searched_space").elements)).text
+    default = said()
+    assert "your" not in default
+    user.find(kind=ui.textarea).type("name: m")
+    await user.should_see("With it: your 1 model")
+    assert said().startswith(default)
+    user.find("the library's space as well").click()
+    await user.should_see("Only your 1 model")

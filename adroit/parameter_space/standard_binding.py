@@ -21,16 +21,18 @@ from adroit.parameter_space.relations import CouplingRelation
 
 
 def _entry(spec: ModelSpec):
-    """The bound standard entry ``spec`` is: by its name; or, for an entry Explain a signal refuses (``unsupported``),
-    by its structure too, so that renaming it cannot escape the refusal (the signal/DD audit's R9-04: a renamed copy of
-    the inelastic dark photon had been computed as an elastic dark photon). A renamed copy of a supported entry is not
-    the entry and goes to the general maps, as before (OB-11)."""
+    """The bound standard entry ``spec`` is: by its name; or, for an entry Explain a signal refuses (``unsupported``)
+    or one a general map would read as another model (``structural``), by its structure too, so that renaming it can
+    neither escape the refusal nor be computed as that other model (the signal/DD audit's R9-04: a renamed copy of the
+    inelastic dark photon had been computed as an elastic dark photon; since SM-01 it is bound and computed inelastic).
+    A renamed copy of any other entry is not the entry and goes to the general maps, as before (OB-11)."""
     from adroit.parameter_space import library
     entry = library.BY_ID.get(spec.name)
     if entry is not None and entry.typed.bind:
         return entry
     shape = structure(spec)
-    matches = [e for e in _bound_entries() if e.typed.unsupported and _structure_of(e.id) == shape]
+    matches = [e for e in _bound_entries() if (e.typed.unsupported or e.typed.structural)
+               and _structure_of(e.id) == shape]
     return matches[0] if len(matches) == 1 else None
 
 
@@ -58,9 +60,85 @@ def structure(spec: ModelSpec) -> tuple:
     terms = tuple(sorted((tuple((o.field, o.conjugate) for o in t.fields), t.lorentz, t.coupling.replace(" ", ""),
                           t.plus_hc, t.indices, repr(t.flavour)) for t in spec.terms))
     couplings = tuple(sorted((c.name, c.mass_dimension) for c in spec.couplings))
-    contracts = (spec.vector_currents, spec.scalar_potential, spec.scalar_running, spec.chemical_equilibrium,
-                 spec.physical_fit)
+    # its physics contracts; a fit range (``physical_fit``) is how a fit is run, not the model, and is left out
+    # (the auditor's OI-01: adding one had made the inelastic dark photon another model, computed elastic)
+    contracts = (spec.vector_currents, spec.scalar_potential, spec.scalar_running, spec.chemical_equilibrium)
     return spec.phase.value, spec.yukawa, fields, terms, couplings, tuple(c is None for c in contracts)
+
+
+def _renamed(spec: ModelSpec, mapping: dict[str, str]) -> ModelSpec:
+    """``spec`` with its couplings renamed by ``mapping``, in their list and in every term's formula."""
+    import re
+    pattern = re.compile(r"\b(" + "|".join(map(re.escape, mapping)) + r")\b") if mapping else None
+    terms = [t.model_copy(update={"coupling": pattern.sub(lambda m: mapping[m.group(1)], t.coupling)})
+             for t in spec.terms] if pattern else spec.terms
+    couplings = [c.model_copy(update={"name": mapping.get(c.name, c.name)}) for c in spec.couplings]
+    return spec.model_copy(update={"terms": terms, "couplings": couplings})
+
+
+def anonymous(spec: ModelSpec) -> str:
+    """``structure`` of the fields and terms with every coupling's name erased (the couplings compared apart,
+    ``_declares``): two models equal here differ at most in what their couplings are called, which stands where, and
+    which further couplings they declare (the auditor's OIR-04: an added unused coupling had escaped the comparison, and more
+    than six couplings were not compared; this one has no limit, and errs towards a refusal, never another model)."""
+    erased = _renamed(spec, {c.name: "_coupling" for c in spec.couplings}).model_copy(update={"couplings": []})
+    return repr(structure(erased))
+
+
+def _used(spec: ModelSpec) -> list:
+    """The couplings some term's formula names, in their declared order."""
+    import re
+    formulas = " ".join(t.coupling for t in spec.terms)
+    return [c for c in spec.couplings if re.search(r"\b" + re.escape(c.name) + r"\b", formulas)]
+
+
+RENAMED, UNSETTLED, TIED = "renamed", "unsettled", "tied"
+MAX_CORRESPONDED = 8                 # couplings in terms: an entry's are fewer, so a model of more is none renamed
+
+
+def correspondence(spec: ModelSpec, entry_spec: ModelSpec) -> str:
+    """Whether ``spec`` is the entry's model with its couplings renamed (the auditor's OS-06: every name had been erased to
+    one token, so a model sharing one coupling between two terms matched one with two, and any further declaration of
+    the splitting's dimension was read as the inelastic splitting, Δ, which stands in no term):
+
+    - ``RENAMED``: one renaming of the couplings in its terms, each to one of the same dimension, gives the entry's
+      fields and terms, and the entry's couplings that stand in no term (its engine's slots) are declared by name;
+    - ``UNSETTLED``: so, but a slot is declared only as some other coupling of its dimension that no term uses: either
+      this entry renamed, or another model declaring a coupling it does not use; which, the model does not establish;
+    - ``TIED``: its fields and terms are the entry's, and its slots are declared, but no one renaming gives its terms
+      (a coupling shared between terms): not the entry renamed, and not shown to be another model (the auditor's OT2-02:
+      the general map had then computed the inelastic dark photon elastic, its splitting discarded);
+    - "" otherwise."""
+    from collections import Counter
+    from itertools import permutations
+    if anonymous(spec) != anonymous(entry_spec):
+        return ""
+    theirs, mine = _used(entry_spec), _used(spec)
+    used = {c.name for c in mine}
+    spare = {c.name: c.mass_dimension for c in spec.couplings if c.name not in used}
+    slots = [c for c in entry_spec.couplings if c not in theirs]
+    target = repr(structure(spec.model_copy(update={"couplings": []})))
+    if len(theirs) != len(mine) or len(mine) > MAX_CORRESPONDED or not any(
+            all(a.mass_dimension == b.mass_dimension for a, b in zip(theirs, order)) and
+            repr(structure(_renamed(entry_spec, {a.name: b.name for a, b in zip(theirs, order)})
+                           .model_copy(update={"couplings": []}))) == target
+            for order in permutations(mine)):
+        declared = not (Counter(c.mass_dimension for c in slots) - Counter(spare.values()))
+        return TIED if declared else ""
+    if all(spare.get(c.name) == c.mass_dimension for c in slots):
+        return RENAMED
+    if not (Counter(c.mass_dimension for c in slots) - Counter(spare.values())):
+        return UNSETTLED
+    return ""
+
+
+def renamed_entry(spec: ModelSpec):
+    """(the structurally bound entry (``structural`` or ``unsupported``) ``spec`` is, its couplings renamed, and
+    ``correspondence``'s answer); None otherwise (the auditor's OI-01: ``g_D`` consistently renamed had sent the inelastic
+    dark photon to the elastic one). Asked of a model that is not an entry's own (``is_entry``), whatever its name."""
+    candidates = [e for e in _bound_entries() if e.typed.unsupported or e.typed.structural]
+    matches = [(e, found) for e in candidates if (found := correspondence(spec, e.benchmark_spec()))]
+    return matches[0] if len(matches) == 1 else None
 
 
 def is_entry(spec: ModelSpec) -> bool:
@@ -83,6 +161,28 @@ def bind(spec: ModelSpec):
     missing."""
     from adroit.parameter_space.classify import Unsupported
     if not is_entry(spec):
+        found = renamed_entry(spec)
+        if found is not None:                # never read as another model by a general map (OI-01)
+            renamed, how = found
+            names = ", ".join(c.name for c in renamed.benchmark_spec().couplings)
+            if how == TIED:
+                slots = ", ".join(c.name for c in renamed.benchmark_spec().couplings
+                                  if c not in _used(renamed.benchmark_spec()))
+                raise Unsupported(f"which model this is is not established: its fields and terms are "
+                                  f"{renamed.title}'s, but its couplings do not stand one to one for that model's "
+                                  f"({names}): a coupling shared between terms is not computed as {renamed.title}, "
+                                  f"and another map would ignore {slots or 'its slots'}. Give each term its own "
+                                  "coupling, named as the library does, or remove what makes it that model (OT2-02)")
+            if how == RENAMED:
+                raise Unsupported(f"this is {renamed.title} with its couplings renamed: name them as the library "
+                                  f"does ({names}), so that it is computed with its own engine; another map would "
+                                  "read it as a different model")
+            slots = ", ".join(c.name for c in renamed.benchmark_spec().couplings
+                              if c not in _used(renamed.benchmark_spec()))
+            raise Unsupported(f"which model this is is not established: it is {renamed.title} with its couplings "
+                              f"renamed ({names}; {slots} stands in no term), or a model declaring a coupling that "
+                              "no term uses. For the first, name its couplings as the library does; for any other, "
+                              "remove the coupling no term uses (OS-06)")
         return None
     entry = _entry(spec)
     typed = entry.typed

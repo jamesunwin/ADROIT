@@ -112,8 +112,9 @@ Rules:
   pairing: H[i] H*[j] H2[j] H2*[i] is |H†H2|², H[i] H*[i] H2[j] H2*[j] is |H|²|H2|².
 - The dark matter's stated mass is its physical mass: the Higgs's contributions to it are accounted for when the model
   is computed, so choose the potential's couplings for the spectrum the idea needs, not to adjust that mass.
-- A term marked "breaks X's number" splits a complex field X into separate real (or Majorana) particles of different
-  masses, which no interaction need join: two stable relics. Give it a value only if the idea calls for that
+- A term marked "breaks X's number: splits X into separate particles" splits a complex field X into separate real (or
+  Majorana) particles of different masses, which no interaction need join: two stable relics. A term marked only
+  "breaks X's number" changes X's number without a mass term at the vacuum (a cubic or quartic in X alone). Give it a value only if the idea calls for that
   splitting (an inelastic or pseudo-Dirac model, or an inert doublet's λ5, H H X* X*, which splits its neutral scalars
   so that Z exchange cannot scatter them). A Higgs portal to a complex scalar X is the term with both X and X*
   (H H* X X*), never H H* X X.
@@ -147,7 +148,7 @@ def _model_text(i: int, spec, said: list[str] = ()) -> str:
     """One model as the values call reads it: its fields with their masses, its couplings with their terms, and which
     terms apply alike to all three generations (the live gate's L-4: the builder read ``_1`` as a generation)."""
     from adroit.core.model_spec import FieldRole
-    from adroit.model_building.usable_models import breaks_number, potential_couplings, universal
+    from adroit.model_building.usable_models import breaks_number, potential_couplings, splits_mass, universal
     in_v = potential_couplings(spec)
     fields = "; ".join(f"{f.name} ({f.role.value}, spin {f.spin:g}, mass "
                        + (f"{f.mass_gev:g} GeV" if f.mass_gev is not None else "not given") + ")"
@@ -155,10 +156,14 @@ def _model_text(i: int, spec, said: list[str] = ()) -> str:
     terms = {}
     for t in spec.terms:
         flavours, moved = universal(spec, t), breaks_number(spec, t)
-        terms.setdefault(t.coupling, ("in V: " if t.coupling.strip() in in_v else "") + (t.text or t.coupling)
+        formula = not re.fullmatch(r"[A-Za-z_]\w*", t.coupling.strip())
+        terms.setdefault(t.coupling, ("in V: " if t.coupling.strip() in in_v else
+                                      "a formula, its parameters' values in L as stored: " if formula else "")
+                         + (t.text or t.coupling)
                          + (f" (indices {t.indices})" if t.indices else "")
                          + (f" [all 3 generations of {' and '.join(flavours)} alike]" if flavours else "")
-                         + (f" [breaks {moved}'s number: splits {moved} into separate particles]" if moved else ""))
+                         + (f" [breaks {moved}'s number" + (f": splits {moved} into separate particles]"
+                                                             if splits_mass(spec, t, moved) else "]") if moved else ""))
     lines = [f"Model {i}: {spec.name}", f"Fields: {fields}", "Couplings (name: the term it multiplies; mass dimension):"]
     lines += [f"- {c.name}: " + next((text for k, text in terms.items() if c.name in re.findall(r"[A-Za-z_]\w*", k)),
                                      "(no term)") + f"; {c.mass_dimension}"

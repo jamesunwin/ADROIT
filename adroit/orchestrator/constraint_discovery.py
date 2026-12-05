@@ -44,6 +44,30 @@ UNRESOLVED = ('existing_needs_review', 'missing_supported', 'needs_new_machinery
 STAGE_ORDER = ('inventory', 'search', 'relevance', 'assessment', 'acquisition', 'extraction', 'packets')
 UNCHECKED = 'its reference could not be checked (network); kept pending, and a resume checks it again'
 PER_QUERY = 5
+
+
+def _cached_rows(entry, per_query: int) -> list[dict] | None:
+    """The abstracts a shared literature-cache entry answers for ``per_query``, or None where it must be fetched: an
+    entry of either form (``literature.search``: ``{"depth", "results"}``, or a bare list, the earlier form, counted
+    at ``literature.PER_QUERY``), served as that function serves it (AW-02: the newer form had been copied whole as
+    the abstracts, and the relevance stage failed on it); one not of either form, or whose rows are not abstracts, is
+    fetched again, never read."""
+    from adroit.retrieval import literature
+    if isinstance(entry, list):
+        depth, results = literature.PER_QUERY, entry
+    elif isinstance(entry, dict) and isinstance(entry.get("results"), list) and isinstance(entry.get("depth"), int):
+        depth, results = entry["depth"], entry["results"]
+    else:
+        return None
+    if per_query > depth and len(results) >= depth:       # cut at a smaller depth than asked: fetched again
+        return None
+    rows = results[:per_query]
+    try:                                    # each an abstract, whole (AWR-02: a row with an id alone had passed)
+        for row in rows:
+            literature.Abstract.model_validate(row)
+    except (ValueError, TypeError):
+        return None
+    return rows
 MAX_QUERIES = 10
 MULTIPLETS = {(2, 0.5): 'higgsino', (3, 0.0): 'wino', (5, 0.0): 'minimal dark matter'}   # (SU(2) dimension, |Y|)
 SUPERSEDABLE = ('missing_supported', 'needs_new_machinery', 'uncertain', 'existing_needs_review')
@@ -567,6 +591,9 @@ class Discovery:
                 self._stage(session_id, name, 'stopped', f'budget: {error}')
             except (ValueError, OSError, RuntimeError) as error:
                 self._stage(session_id, name, 'failed', str(error))
+            except Exception as error:          # never left "running" (AW-02): failed, named, and raised
+                self._stage(session_id, name, 'failed', f'{type(error).__name__}: {error}')
+                raise
         return self._read(session_id, 'state.json')
 
     def _unfinished(self, session_id: str, stage: str) -> str:
@@ -598,7 +625,9 @@ class Discovery:
         found, gaps = {}, []
         for q in queries(s.domain):
             try:
-                rows = shared.get(q) or [a.model_dump() for a in (self.abstracts or fetch_arxiv_abstracts)(q, PER_QUERY)]
+                rows = _cached_rows(shared.get(q), PER_QUERY)
+                if rows is None:
+                    rows = [a.model_dump() for a in (self.abstracts or fetch_arxiv_abstracts)(q, PER_QUERY)]
             except Exception as error:          # noqa: BLE001 - a failed search is a named gap, never a silent absence
                 gaps.append(f'search failed for {q}: {type(error).__name__}: {error}')
                 continue

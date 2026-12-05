@@ -219,6 +219,28 @@ def _likelihood_info(tp: Any) -> dict[str, Any] | None:
             "model": sorted({type(c).__name__ for c in getattr(tp.statsComputer, "subComputers", [])})}
 
 
+def _given_not_finite(x: Any) -> bool:
+    """Whether SModelS gave a ratio that is not a finite number (NaN, ±∞): a comparison it did not complete, unlike a
+    ratio it does not give (None) (ED-01)."""
+    if x is None:
+        return False
+    try:
+        return not math.isfinite(float(x))
+    except (TypeError, ValueError):
+        return True
+
+
+def _ratio_order(tp: Any) -> tuple[bool, float]:
+    """The table's order: finite ratios first, largest first (ED-01: sorted by the raw value, a NaN had left the order
+    undefined, and a finite exclusion after it unseen)."""
+    r = tp.getRValue()
+    try:
+        value = float(r) if r is not None else math.nan
+    except (TypeError, ValueError):
+        value = math.nan
+    return (math.isfinite(value), value if math.isfinite(value) else 0.0)
+
+
 def describe_prediction(tp: Any, with_llhd: bool) -> dict[str, Any]:
     """One row of the results table."""
     from smodels.base.physicsUnits import fb
@@ -233,6 +255,8 @@ def describe_prediction(tp: Any, with_llhd: bool) -> dict[str, Any]:
            "ul_obs_fb": _num(tp.getUpperLimit(observed), fb),
            "ul_exp_fb": _num(tp.getUpperLimit(apriori), fb),
            "max_condition_violation": _num(tp.getmaxCondition())}
+    if _given_not_finite(tp.getRValue(observed)):
+        row["r_obs_not_finite"] = True                    # given, not a number: not a completed comparison (ED-01)
     if with_llhd:
         row["likelihood"] = _likelihood_info(tp)
     return row
@@ -323,8 +347,7 @@ def run_point(db: Any, cfg: dict[str, Any]) -> dict[str, Any]:
     toplist = decompose(model, cfg)
     t["decomposition"] = time.perf_counter() - t0 - sum(t.values())
     res["n_topologies"] = len(toplist.getSMSList())
-    preds = sorted(predictions(db, toplist, cfg),
-                   key=lambda p: (p.getRValue() is not None, p.getRValue() or 0.0), reverse=True)
+    preds = sorted(predictions(db, toplist, cfg), key=_ratio_order, reverse=True)
     rows = [describe_prediction(tp, cfg["compute_statistics"]) for tp in preds]
     t["predictions"] = time.perf_counter() - t0 - sum(t.values())
     res.update(_summarise(rows, cfg))
@@ -340,10 +363,13 @@ def run_point(db: Any, cfg: dict[str, Any]) -> dict[str, Any]:
 
 
 def _summarise(rows: list[dict[str, Any]], cfg: dict[str, Any]) -> dict[str, Any]:
-    """r_max, best analysis and the list of results above threshold."""
+    """r_max, best analysis and the list of results above threshold: the largest finite observed ratio, whatever the
+    rows' order (ED-01: the first finite row had been taken, and a NaN before a larger one had hidden it); the rows
+    whose ratio was given but not finite counted (``not_finite_results``), for the caller to qualify a result that does
+    not exclude."""
     thr = cfg["r_threshold"]
     above = [r for r in rows if (r["r_obs"] or 0) >= thr or (r["r_exp"] or 0) >= thr]
-    best = next((r for r in rows if r["r_obs"] is not None), None)
+    best = max((r for r in rows if r["r_obs"] is not None), key=lambda r: r["r_obs"], default=None)
     best_exp = max((r for r in rows if r["r_exp"] is not None), key=lambda r: r["r_exp"], default=None)
     return {"status": "ok" if rows else "no_results", "n_results": len(rows),
             "r_max": best["r_obs"] if best else None,
@@ -353,7 +379,8 @@ def _summarise(rows: list[dict[str, Any]], cfg: dict[str, Any]) -> dict[str, Any
             "dataset": best["dataset"] if best else None,
             "best_expected": {k: best_exp[k] for k in ("analysis", "r_exp", "r_obs", "txnames")}
             if best_exp else None,
-            "results_above_threshold": above}
+            "results_above_threshold": above,
+            "not_finite_results": sum(1 for r in rows if r.get("r_obs_not_finite"))}
 
 
 def _versions(db: Any) -> dict[str, Any]:

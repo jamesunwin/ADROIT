@@ -4,7 +4,7 @@ always the researcher's, even with the auto-approve setting on, which covers onl
 from __future__ import annotations
 
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import urlencode, quote
 
 from nicegui import ui
 
@@ -39,7 +39,7 @@ def _launch(root: Path, run, budget: float, approval: str) -> None:
     command = ["experiments", "check", run.session_id, "--budget", f"{budget:g}", "--out", str(folder)]
     job = engine.launch(command, folder, f"Record check: {run.result_id}", confirmed_budget=budget,
                         approval=approval)
-    submission.go(f"/live?path={rel(root, job.folder)}")
+    submission.go("/live?path=" + quote(rel(root, job.folder), safe="/"))
 
 
 def model_check_tools(root: Path, catalog, revision, item) -> None:
@@ -76,7 +76,10 @@ def model_check_tools(root: Path, catalog, revision, item) -> None:
                 _launch(root, run, verdict.amount, verdict.approval)
             except (ValueError, OSError) as error:
                 ui.notify(str(error))
-        ui.button("Check it with the model", on_click=start).props("color=primary").mark("start_model_check")
+        # one press starts one funded check (B34-02: two quick presses had made two sessions, each with its cap)
+        from adroit.ui import submission
+        ui.button("Check it with the model", on_click=submission.once(start)).props("color=primary") \
+            .mark("start_model_check")
     _earlier(root, catalog, revision, item)
 
 
@@ -140,4 +143,47 @@ def _ways_on(root: Path, catalog, outcome, run) -> None:
                 _launch(root, again, verdict.amount, verdict.approval)
             except (ValueError, OSError) as error:
                 ui.notify(str(error))
-        ui.button("Apply my suggestion and check again", on_click=go).mark("apply_suggestion")
+        from adroit.ui import submission                 # one press, one funded check (B34-03)
+        ui.button("Apply my suggestion and check again", on_click=submission.once(go)).mark("apply_suggestion")
+
+
+def session_page(root: Path, session: str) -> None:
+    """A record check session (the auditor's B2-11: its link had opened the interpretation session's page, which reads an
+    extraction scope a check session does not have, and failed with a server error): what it was asked, how it ended
+    or that it has not, its mismatches and notes, the revisions it checked, and its spending."""
+    from adroit.core.pricing import model_name
+    from adroit.orchestrator.accounting import session_money
+    from adroit.orchestrator.record_check import RecordChecker
+    from adroit.ui.pages import header
+    header("Record check session", "A language model's check of a user-added record, in place of a person's review "
+           "at the researcher's choice; an approval is the model's check, not a person's.")
+    checker = RecordChecker()
+    try:
+        run = checker.request(session)
+        outcome = checker.outcome(session)
+    except (OSError, ValueError) as error:
+        ui.label(f"Not a record check session ADROIT can read ({type(error).__name__}).").classes(
+            "text-red-700").mark("check_session_unreadable")
+        return
+    ui.label(f"Result {run.result_id}, checked by {model_name(run.model)}; re-read after a major defect by "
+             f"{model_name(run.reanalysis_model)}, at most {run.retries} time(s); started {run.created_at[:16]}."
+             ).classes("text-sm").mark("check_session_request")
+    if run.instruction:
+        ui.label(f"The researcher's suggested route: {run.instruction}").classes("text-sm")
+    ui.link("the revision it was asked to check", "/experiments/view?" + urlencode({"reference": run.revision}))
+    state = STATUS.get(outcome.status, outcome.status) if outcome else "running or not finished"
+    ui.label(f"Outcome: {state}").classes("font-medium").mark("check_session_state")
+    if outcome is not None:
+        if outcome.final_revision != run.revision:
+            ui.link("the revision it checked last", "/experiments/view?" + urlencode(
+                {"reference": outcome.final_revision}))
+        if outcome.status == "approved":
+            ui.label(f"Review {outcome.review_id}: the model's check, not a person's.").classes("text-sm")
+        for line in outcome.mismatches:
+            ui.label("mismatch: " + line).classes("text-sm text-red-800").mark("mismatch")
+        for line in outcome.notes:
+            ui.label("note: " + line).classes("text-sm text-gray-700")
+        if outcome.why:
+            ui.label(outcome.why).classes("text-sm text-gray-700")
+        ui.label(f"Checks: {len(outcome.checks)}; revisions: {len(outcome.revisions)}.").classes("text-sm")
+    ui.label("Spending: " + session_money(checker.budgets, session)).classes("text-sm").mark("check_session_money")

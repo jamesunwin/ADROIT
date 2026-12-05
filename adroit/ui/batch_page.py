@@ -105,8 +105,8 @@ def _batch_card(root: Path, b) -> None:
             ui.label(f"approval {b.approval_sha256[:12]}… (the requests and budgets confirmed)").classes(
                 "text-xs font-mono text-gray-500")
         costs = []
-        for item in b.items:
-            c = _item_cost(item)
+        for index, item in enumerate(b.items):
+            c = _item_cost(item, root, b, index)
             costs.append(c)
             with ui.row().classes("items-center gap-2"):
                 ui.badge(item.status, color=STATUS.get(item.status, "grey"))
@@ -121,15 +121,27 @@ def _batch_card(root: Path, b) -> None:
             ui.label("spent: " + accounting.total_text(accounting.total(started))).classes("text-xs").mark("batch_cost")
 
 
-def _item_cost(item):
+def _item_cost(item, root: Path | None = None, b=None, index: int = 0):
     """A batch item's run's cost (``accounting.study_cost``: its run's records, the run page's figure), None for an
     item whose run has not started (no run record in its folder at all: one that leads nowhere is its run's, damaged,
-    DN-01)."""
+    DN-01). A run deleted after its batch finished with it is counted from its kept money records, found by its own
+    record (this batch's item as its launcher), not by its path (PR-02's full repair); deleted and not found there,
+    its cost is not available, said, never $0."""
     from adroit.core.durable import absent
     from adroit.orchestrator import accounting
     folder = Path(item.folder)
     if absent(folder / accounting.JOB):
-        return None
+        if root is None or b is None or not absent(folder) or item.status == "queued":     # there: not started
+            return None
+        from adroit.ui.deletion import kept_run
+        found = kept_run(root, folder, f"{Path(b.folder).resolve()}#{index}#")
+        if found is None:
+            return accounting.Cost(paid=bool(item.budget_usd), note="its run's folder was deleted and its kept money "
+                                   "records were not found: its cost is not available")
+        kept, job = found
+        c = accounting.cost(kept, job)
+        return c.model_copy(update={"note": "; ".join(x for x in ("its run's folder was deleted; counted from its "
+                                                                  "kept money records", c.note) if x)})
     return accounting.study_cost(folder)
 
 
@@ -191,15 +203,14 @@ def _show_bundle(path: Path) -> None:
         for node in checked.nodes:
             with ui.expansion(f"{node.workflow}: {node.id}").classes("w-full"):
                 ui.label(f"evidence {node.evidence_identity[:16]}…; {node.provenance}").classes("text-xs font-mono")
-                scope = ""
+                rows = [(key, str(value)[:200]) for key, value in node.summary.items()]
                 if node.workflow == "signal":          # the widest search's significance first, declared (PT-01)
-                    from adroit.orchestrator.signal import scope_text
+                    from adroit.orchestrator.signal import scope_text, summary_rows
                     scope = scope_text(node.summary.get("agent_search"), node.summary.get("halo_scan"))
                     if scope:
                         ui.label(scope).classes("text-sm font-medium").mark("bundle_scope")
-                for key, value in node.summary.items():
-                    shown = "its significance is given above" if scope and key in ("agent_search", "halo_scan") \
-                        else str(value)[:200]
+                        rows = summary_rows(node.summary)
+                for key, shown in rows:
                     ui.label(f"{key}: {shown}").classes("text-sm")
     ui.label(f"Reproduction: {checked.reproduction_status}"
              + (f" ({'; '.join(checked.reproduction_reasons)})" if checked.reproduction_reasons else "")) \

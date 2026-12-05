@@ -260,10 +260,21 @@ class Version:
         if self._result.data is None:
             if self._result.version is None:
                 return Snapshot(kind=self.kind)
-            why = self._result.why
-            return Snapshot(kind=self.kind, damage=f"its result is {why.replace(', not read', ' and is not read')} "
-                            "for a badge" if why.startswith("larger") else f"its result {why}")
+            if self._large:                     # read through its reduced copy (OT-06), never named damaged for its size
+                return self._large_snapshot._replace(data=copy.deepcopy(self._large_snapshot.data))
+            return Snapshot(kind=self.kind, damage=f"its result {self._result.why}")
         return snapshot_of(self._result.data, self.kind, self._result.version)
+
+    @property
+    def _large(self) -> bool:
+        return self._result.data is None and self._result.version is not None and \
+            self._result.why.startswith("larger")
+
+    @cached_property
+    def _large_snapshot(self):
+        """A large result read once for this version (``study_headline.large``): its reduced copy and its digest."""
+        from adroit.orchestrator.study_headline import large
+        return large(self.path, self._result.version, self.kind)
 
     def headline(self):
         """The result's headline (``study_headline.headline_from``)."""
@@ -397,6 +408,10 @@ class Version:
         """The digest of the result the record beside this one describes (``studies.described``): a promotion's parent
         result, else this result's; "" where it cannot be known."""
         if self._result.data is None:
+            # a large result's digest, as it was read for its headline (the auditor's OS-03: its record had stayed unread,
+            # so a record of another result was listed with this one's headline); a promotion's needs its evidence
+            if self._large and self.path.name == "result.json":
+                return self._large_snapshot.sha256
             return ""
         from adroit.orchestrator.studies import described
         if self.path.name == "result.json":

@@ -106,7 +106,7 @@ async def test_the_scan_setup_is_shown_and_scan_accepts_it(user:User,tmp_path,mo
     await user.should_see('pressing Scan accepts it')
     await user.should_not_see('Review scan setup')
     user.find(marker='run_model_scan').click()
-    await user.should_see('Run: model')
+    await user.should_see('Run:',retries=600)       # a cold first setup check takes ~9 s (the catalog test's)
     assert len(calls)==1 and '--reviewed-scan-hash' in calls[0][0]
 
 
@@ -122,5 +122,5 @@ async def test_a_changed_axis_is_what_scan_runs(user:User,tmp_path,monkeypatch):
     await user.should_see('Scan setup: active coordinates')
     user.find('x axis').elements.pop().value='m_chi:70:90:log:2'
     user.find(marker='run_model_scan').click()
-    await user.should_see('Run: model')
+    await user.should_see('Run:')
     assert len(calls)==1 and 'm_chi:70:90:log:2' in calls[0][0]

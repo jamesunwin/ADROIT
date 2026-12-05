@@ -208,3 +208,44 @@ def test_a_commands_closing_line_is_its_accounts_settled_and_reserved_dollars():
     assert line == "spent $0.0024 settled, and up to $0.4000 reserved for requests whose bill is not known"
     value, rest = accounting.SPENT_LINE.findall(line)[-1]
     assert value == "0.0024" and accounting.RESERVED.search(rest).group(1) == "0.4000"
+
+
+def test_two_record_checks_of_one_session_each_show_their_own_requests_and_the_session_s_total(tmp_path, monkeypatch):
+    """PR-11 (1.0.2): ``experiments check`` had read as a run that made no study and "has not reported its spending",
+    though its request record and its session's ledger hold it. It is a session kind: each run counts its own requests,
+    beside the session's total, and its page says how the check ended with a link to the revision it checked."""
+    from adroit.library.personal import Catalog
+    from adroit.orchestrator.model_intake import REQUESTS, Intake, RunRequests
+    from adroit.ui import engine, outcomes
+    service = Intake(Catalog(tmp_path / "experimental"))
+    monkeypatch.setattr(accounting, "_budgets", lambda library: service)
+    session = service.start(1.0, "claude-opus-5-5").session_id
+    _ledger(service.folder(session) / "paid.jsonl", [{**RESERVED, "id": "a", "reserved_usd": 0.1},
+                                                     {"id": "a", "state": "settled", "cost_usd": 0.03},
+                                                     {**RESERVED, "id": "b", "reserved_usd": 0.1},
+                                                     {"id": "b", "state": "settled", "cost_usd": 0.05}])
+    costs = []
+    for run, ids in (("first", ["a"]), ("second", ["b"])):
+        folder = tmp_path / run
+        folder.mkdir()
+        (folder / REQUESTS).write_text(RunRequests(session_id=session, request_ids=ids).model_dump_json())
+        job = JobFacts(command=["experiments", "check", session, "--budget", "1", "--out", str(folder)])
+        assert accounting.kind_of(job) == "record_check"
+        costs.append(accounting.cost(folder, job))
+    assert [c.run_usd for c in costs] == [pytest.approx(0.03), pytest.approx(0.05)]
+    assert all(c.session_spent_usd == pytest.approx(0.08) for c in costs)
+    assert all("has not reported its spending" not in accounting.run_line(c) for c in costs)
+    from adroit.core.record_check import CheckOutcome
+    folder = tmp_path / "second"
+    (folder / "record_check.json").write_text(CheckOutcome(
+        session_id=session, status="needs_you", checks=["c1", "c2"], revisions=["experimental:x@r1", "experimental:x@r2"],
+        final_revision="experimental:x@r2", result_id="res", mismatches=["the background count: 0.4 against 0.5"],
+        finished_at="2026-11-27T20:00:00Z"
+    ).model_dump_json())
+    job = engine.Job(title="check", kind="record_check", command=["experiments", "check", session, "--budget", "1",
+                                                                  "--out", str(folder)], folder=str(folder),
+                     status="completed", returncode=0)
+    out = outcomes.outcome(tmp_path, folder, job)
+    assert out.output == "record_check" and out.headline == "Record check: mismatches for you to resolve"
+    assert "the background count" in out.detail and "experimental%3Ax%40r2" in out.primary.target
+    assert "study" not in out.headline.lower()

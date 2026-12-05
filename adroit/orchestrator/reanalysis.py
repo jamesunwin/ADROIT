@@ -224,7 +224,7 @@ class Reanalysis:
             if draft.workflow=='track1':
                 from adroit.parameter_space.classify import classify
                 from adroit.parameter_space.scan_setup import model_relations,preview
-                cls,point,notes=classify(request.spec)
+                cls,point,notes=classify(request.spec,tie=request.tie)     # as chosen (B34-05)
                 if request.model_class is not None and request.model_class!=cls or request.fixed is not None and request.fixed!=point:
                     raise ValueError('engine/fixed overrides differ from the reviewed model')
                 mapping=preview(cls,point,request.x,request.y,request.mediator_ratio,notes=notes,
@@ -338,7 +338,7 @@ class Reanalysis:
                 from adroit.orchestrator.model_approval import model_identity
                 from adroit.parameter_space.classify import classify
                 from adroit.parameter_space.scan_setup import model_relations,preview,setup_identity
-                cls,point,notes=classify(request.spec)
+                cls,point,notes=classify(request.spec,tie=request.tie)     # as chosen (B34-05)
                 setup=preview(cls,point,request.x,request.y,request.mediator_ratio,notes=notes,
                     coupling_relations=model_relations(request.spec,"",request.x,request.y))
                 request=request.model_copy(update={'approved_model_sha256':model_identity(request.spec),

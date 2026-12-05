@@ -1197,3 +1197,22 @@ records:
       - "Pinned Figshare archive MD5 53ece3239910abec1934432c621c54b0 and CSV MD5 1627630e27c73cded88370a9344c66a2; every benchmark SED required"
       - "Unverified proposal: numerical validation is documented in docs/mixed_cascade_spectra.md and the dated audit report; a person must review this new recast"
     notes: ""
+
+  # Added 2026-11-29 for OR-01 (1.0.2), unverified: transcribed from the sources' arXiv HTML; a person verifies it
+  # against the published tables before a verdict uses it (until then, only a run admitting unverified records does,
+  # and says so)
+  - id: dwarf-dispersions-2019
+    confidence_level: null
+    name: "Dwarf galaxies' stellar velocity dispersions (Simon 2019) and the 2015 combined analysis's J-factors"
+    constraint_class: indirect_detection
+    figure: {arxiv: "1901.05465", page: 23, label: "Table 1 (σ column; continued on the next two pages)"}
+    source: "arXiv:1901.05465 (ARA&A 57 (2019) 375), Table 1; arXiv:1503.02641 (PRL 115 (2015) 231301), Table 1"
+    data_file: adroit/constraints/data/dwarf_dispersions.yaml
+    quantity: "σ_los (km/s) per dwarf; log10 J (GeV² cm⁻⁵) of the 15 dwarfs of the 2015 combined analysis"
+    assumptions:
+      - each dwarf's relative speed is √6 σ_los, its stars' dispersion standing for its dark matter's
+      - an upper limit (90% CL) is used as the dispersion; a dwarf the table leaves blank is at the convention, 10 km/s
+      - a search's rate is its dwarfs' rates averaged per channel, weighted by their J-factors (exact for the 2015 stacked limit; for the 2024 per-dwarf likelihood an approximation to each dwarf's own term)
+    checks:
+      - "Unverified transcription: Simon (2019) Table 1's σ column (arXiv PDF pp. 23–25) and Fermi-LAT (2015) Table I's log10 J column (arXiv PDF p. 6), read from the arXiv HTML and checked value by value against the arXiv PDFs on 2026-11-29; to be checked by a person against the published tables"
+    notes: ""

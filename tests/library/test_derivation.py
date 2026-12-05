@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import pytest
 
 from adroit.core.model_spec import FieldRole, ModelCoupling, ModelField, ModelSpec, ModelTerm, Occurrence
@@ -95,3 +97,26 @@ def test_agreement_is_decided_at_the_nucleon_level() -> None:
     double = dv.compare(vector_derivation(), vector_derivation("-2*g_chi*g_q/m_Zp**2"), model, points=2,
                         nucleon=True)
     assert not double.agree and double.nucleon_difference == pytest.approx(0.5, rel=0.01)
+
+
+@pytest.mark.parametrize("expression, values, finite", [
+    ("1/(x**2 - y)", {"x": 0.5, "y": 0.25}, False),                               # an exact pole
+    ("1/(x**2 - y)", {"x": 0.1, "y": 0.010000000000000002}, True),               # its representable neighbour
+    ("x*(1/x)", {"x": 0.0, "y": 1.0}, True),                                      # cancelled algebraically: 1
+    ("1/abs(x - y)", {"x": 0.3, "y": 0.3}, False),                                # an absolute-value pole
+    ("exp(x)", {"x": 1000.0, "y": 1.0}, False),                                   # an overflow
+])
+def test_a_near_pole_is_judged_at_the_inputs_as_stored(expression, values, finite) -> None:
+    """UO-14 (1.0.2): substituted at working precision, 1/(x² − y) with x = 0.1 and y = 0.010000000000000002 rounded
+    its denominator to zero and was refused as a pole, though finite as stored. The inputs are substituted exactly for
+    the check: a value finite as stored is computed, however large; a pole, 0/0 or an overflow is refused."""
+    table = {name: (value, 0) for name, value in values.items()}
+    if finite:
+        from fractions import Fraction
+        value = dv.evaluate_expression(expression, table)
+        x, y = Fraction(values["x"]), Fraction(values["y"])
+        exact = 1.0 if expression == "x*(1/x)" else float(1 / (x * x - y))
+        assert math.isfinite(value) and value == pytest.approx(exact, rel=1e-9)
+    else:
+        with pytest.raises(dv.NotFinite):
+            dv.evaluate_expression(expression, table)

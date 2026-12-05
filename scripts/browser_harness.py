@@ -181,8 +181,13 @@ class Workbench:
 def running(pid: int) -> tuple[float, str] | None:
     """(when the process now at ``pid`` started, to the second, as epoch seconds; its whole command line), or None
     where no process holds it."""
+    # the date in the C locale, the command line in UTF-8: under LC_ALL=C ``ps`` writes each byte outside ASCII as
+    # an escape (’ as M-bM-^@M-^Y), so a checkout in a folder with such a character was never recognised as the
+    # process logged, and never stopped (the 1.0.2 release checks, run from "…/James’s MacBook Pro/…")
+    env = {k: v for k, v in os.environ.items() if k != "LC_ALL"}
+    env.update(LC_TIME="C", LC_CTYPE="UTF-8" if sys.platform == "darwin" else "C.UTF-8")
     found = subprocess.run(["ps", "-ww", "-o", "lstart=", "-o", "command=", "-p", str(pid)], capture_output=True,
-                           text=True, env={**os.environ, "LC_ALL": "C"})
+                           text=True, env=env)
     parts = found.stdout.strip().split(None, 5)
     if found.returncode or len(parts) < 5:
         return None

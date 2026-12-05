@@ -7,7 +7,7 @@ approval; reviewing, validating and binding a retrieved limit happen on the expe
 from __future__ import annotations
 
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import urlencode, quote
 
 from nicegui import ui
 
@@ -98,7 +98,7 @@ def discovery_box(root: Path, reference: str, name: str) -> None:
             except (ValueError, OSError) as error:
                 ui.notify(str(error))
                 return
-            submission.go(f'/live?path={rel(root, job.folder)}')
+            submission.go("/live?path=" + quote(rel(root, job.folder), safe="/"))
 
         ui.button('Find relevant limits', on_click=submission.once(go)).mark('discover')
 
@@ -313,7 +313,7 @@ def _fetch_panel(root: Path, session: str, view: dict) -> None:
             except (ValueError, OSError) as error:
                 ui.notify(str(error))
                 return
-            submission.go(f'/live?path={rel(root, job.folder)}')
+            submission.go("/live?path=" + quote(rel(root, job.folder), safe="/"))
         ui.button('Fetch and draft (resume the survey)', on_click=submission.once(resume)).props('color=primary').mark('resume')
 
 

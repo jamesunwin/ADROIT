@@ -56,36 +56,129 @@ def confirmed(answer, lookup) -> list[Citation]:
     where the identifier exists and its title (and year, where both give one) match."""
     from adroit.retrieval.references import Reference
     named = [n for n in answer.newer_results if n.arxiv_id.strip()]
-    ids = [re.sub(r"^arxiv:", "", n.arxiv_id.strip(), flags=re.I) for n in named]
+    ids = [spelled(n.arxiv_id) for n in named]       # one spelling for the request and the join (B34R2-02)
     try:
         found = lookup([Reference(kind="arxiv", id=i) for i in ids]) if ids else {}
         failure = ""
     except Exception as error:                                   # noqa: BLE001 - any failure leaves them unconfirmed
         found, failure = {}, f"arXiv could not be asked ({error.__class__.__name__})"
+    found = {paper(k): v for k, v in found.items()}      # joined by identity (B34R3-02)
     out = []
     for n, i in zip(named, ids):
-        paper = found.get(i)
-        if paper is None:
+        returned = found.get(paper(i))
+        if returned is None:
             why = failure or "arXiv has no such identifier"
-        elif not same_title(n.title, paper.title):
+        elif not same_title(n.title, returned.title):
             why = "the title arXiv gives is another paper's"
         else:
-            why = "the year differs" if n.year and paper.year and abs(n.year - paper.year) > 1 else ""
+            why = "the year differs" if n.year and returned.year and abs(n.year - returned.year) > 1 else ""
         out.append(Citation(arxiv_id=i, claimed_title=n.title, relation=n.relation, confirmed=not why,
-                            found_title=paper.title if paper else "", found_year=paper.year if paper else None,
+                            found_title=returned.title if returned else "",
+                            found_year=returned.year if returned else None,
                             why=why))
     return out
 
 
-def decide(answer, citations: list[Citation]) -> tuple[list[str], list[str]]:
-    """(major defects, notes) from the model's answer and the confirmed citations (module docstring)."""
+def _arxiv(identifier: str) -> str:
+    return re.sub(r"^arxiv:\s*", "", identifier.strip(), flags=re.I)
+
+
+def _decoded(text: str) -> str:
+    """``text`` with its percent-encoding undone, twice at most (B34R3-01: math%2EGT/0309136 and physics%2F0605261 had
+    escaped recognition)."""
+    from urllib.parse import unquote
+    for _ in range(2):
+        text, before = unquote(text), text
+        if text == before:
+            break
+    return text
+
+
+MODERN = re.compile(r"(\d{4}\.\d{4,5})(v\d+)?", re.I)
+OLD_STYLE = re.compile(r"([a-z][a-z-]*)(?:\.([a-z]{2}))?/(\d{7})(v\d+)?", re.I)
+
+
+def spelled(identifier: str) -> str:
+    """An arXiv identifier as arXiv spells it, its version kept: decoded, no "arXiv:" prefix (however spaced), no
+    arxiv.org abs/ or pdf/ link; a modern one and an archive in lower case, a subject class in upper case (math.GT), the
+    version as v2. The one spelling for a request and a join (B34R2-02: "arXiv: 2508.00001v2" and "2508.00001V2" had
+    been looked up as written; B34R3-02: math.GT lowered to math.gt was not matched to arXiv's answer)."""
+    s = _arxiv(_decoded(identifier.strip()).strip("<>"))
+    s = re.sub(r"^https?://(?:www\.|export\.)?arxiv\.org/(?:abs|pdf)/", "", s, flags=re.I)
+    s = re.sub(r"\.pdf$", "", s, flags=re.I)
+    if m := MODERN.fullmatch(s):
+        return m[1] + (m[2] or "").lower()
+    if m := OLD_STYLE.fullmatch(s):
+        return f"{m[1].lower()}{'.' + m[2].upper() if m[2] else ''}/{m[3]}{(m[4] or '').lower()}"
+    return s.lower()
+
+
+# the failures a newer paper can be the only reason for: whether this is the current limit, and whether a later result
+# replaces it; every other check compares the record with its own source, which no newer paper excuses (B34-04)
+SUPERSEDABLE = ("right_limit", "dataset_overlap", "defect")
+ARXIV_ID = re.compile(r"(?:\d{4}\.\d{4,5}|[a-z-]+(?:\.[a-z]{2})?/\d{7})(?:v\d+)?", re.I)
+# the same grammar, found in a reference's text, whatever its case (B34R2-01: the reference parser missed
+# 2507.00001V2, HEP-PH/9901234v2 and physics/0605261v2, and a record's own source then read as another paper)
+ARXIV_IN_TEXT = re.compile(r"(?<![\w.])(\d{4}\.\d{4,5}|[a-z][a-z-]*(?:\.[a-z]{2})?/\d{7})(?:v\d+)?(?![0-9a-z_])", re.I)
+
+
+def paper(identifier: str) -> str:
+    """A paper's identity whatever its spelling: ``spelled``, without its version, in lower case (B34R-01: 2507.00001v2
+    had passed as another paper than the record's own 2507.00001); compared, never sent."""
+    return re.sub(r"v\d+$", "", spelled(identifier)).lower()
+
+
+def own_identifiers(revision) -> set[str]:
+    """The arXiv identifiers of the record's own source, from its references and its sources' names: a declaration
+    naming one of them is not a newer paper (B34-04)."""
+    from adroit.retrieval.references import find
+    texts = [*revision.dossier.references, *(getattr(s, "name", "") or "" for s in revision.sources)]
+    texts = [*texts, *(_decoded(text) for text in texts)]          # as written and decoded (B34R3-01)
+    parsed = {paper(r.id) for text in texts for r in find(text) if r.kind == "arxiv"}
+    return parsed | {paper(m) for text in texts for m in ARXIV_IN_TEXT.findall(text)}     # B34R2-01
+
+
+def _unconfirmed_newer(item, citations: list[Citation], field: str = "defect", own: set[str] = frozenset()) -> bool:
+    """Whether a failed item's only reason is a newer paper that is not a confirmed supersession (PR-10), as the model
+    declared it (``rests_on``), never inferred from the text (the auditor's B2-01 to B2-09: citing the original source had
+    turned a genuine transcription failure into an approval). The declaration is honoured only where it is consistent
+    (B34-04: any nonempty one had been): on a failure a newer paper can be the reason for (``SUPERSEDABLE``); naming a
+    well-formed arXiv identifier, not the record's own source (``own``), that the answer lists among ``newer_results``
+    as superseding this one; and, on a defect, with no record and source values that differ (a transcription defect).
+    Otherwise the failure rejects. Such a claim is a note; a confirmed supersession rejects through ``newer_results``."""
+    rests_on = spelled(getattr(item, "rests_on", "") or "")
+    if not rests_on or field not in SUPERSEDABLE or not ARXIV_ID.fullmatch(rests_on) \
+            or paper(rests_on) in {paper(i) for i in own}:
+        return False
+    record, source = (getattr(item, "record_says", "") or "").strip(), (getattr(item, "source_says", "") or "").strip()
+    if record and source and record != source:
+        return False
+    listed = [c for c in citations if paper(c.arxiv_id) == paper(rests_on) and c.relation == "superseded"]
+    return bool(listed) and not any(c.confirmed for c in listed)
+
+
+def decide(answer, citations: list[Citation], own: set[str] = frozenset()) -> tuple[list[str], list[str]]:
+    """(major defects, notes) from the model's answer and the confirmed citations (module docstring). A defect or a
+    failed question that rests on a newer paper not confirmed as superseding is a note (``_unconfirmed_newer``, PR-10: an
+    unconfirmed newer paper named only in a defect had rejected the record)."""
     from adroit.agents.record_check import CHECKS
-    major = [f"{d.what}: the record says {d.record_says or '(nothing)'}; the source says {d.source_says or '(nothing)'}"
-             + (f" ({d.location})" if d.location else "") for d in answer.defects if d.severity == "major"]
+    major: list[str] = []
     notes = [f"{d.what}" + (f" ({d.location})" if d.location else "") for d in answer.defects if d.severity == "minor"]
-    for question, label in ((answer.right_limit, "the right limit"), (answer.imported_correctly, "imported correctly")):
+
+    def rejects(item, text: str, field: str = "defect") -> None:
+        if _unconfirmed_newer(item, citations, field, own):
+            notes.append(f"an unconfirmed claim of a newer analysis (arXiv:{_arxiv(item.rests_on)}), not used: {text}")
+        else:
+            major.append(text)
+    for d in answer.defects:
+        if d.severity == "major":
+            rejects(d, f"{d.what}: the record says {d.record_says or '(nothing)'}; the source says "
+                       f"{d.source_says or '(nothing)'}" + (f" ({d.location})" if d.location else ""))
+    for question, label, field in ((answer.right_limit, "the right limit", "right_limit"),
+                                   (answer.imported_correctly, "imported correctly", "imported_correctly")):
         if not question.passed:
-            major.append(f"{label}: {question.reason}" + (f" ({question.location})" if question.location else ""))
+            rejects(question, f"{label}: {question.reason}" + (f" ({question.location})" if question.location else ""),
+                    field)
     # exactly one answer per check (the post-review audit's PR-05: the last of two answers had been kept, so a failed
     # check answered again as passed approved the record): a repeat, or an unknown name, is a failure with its reason
     answered: dict = {}
@@ -101,7 +194,7 @@ def decide(answer, citations: list[Citation]) -> tuple[list[str], list[str]]:
             major.append(f"{name}: answered {len(items)} times; each check is answered once")
         elif not items[0].passed:
             item = items[0]
-            major.append(f"{name}: {item.reason}" + (f" ({item.location})" if item.location else ""))
+            rejects(item, f"{name}: {item.reason}" + (f" ({item.location})" if item.location else ""), name)
     for c in citations:
         if c.confirmed and c.relation == "superseded":
             major.append(f"superseded by a later analysis of the same collaboration: arXiv:{c.arxiv_id} "
@@ -241,14 +334,14 @@ class RecordChecker:
                                                                         "warnings", "differences")},
                                  sources, library, literature, images)
         citations = confirmed(answer, self.lookup)
-        major, minor = decide(answer, citations)
+        major, minor = decide(answer, citations, own_identifiers(self.catalog.load(revision)))
         body = dict(session_id=run.session_id, revision=revision, result_id=run.result_id, keys=value["keys"],
                     scientific_sha256=value["scientific_sha256"], model=run.model, round=round_, created_at=_now(),
                     answer=answer.model_dump(mode="json"), citations=[c.model_dump(mode="json") for c in citations],
                     search={k: v for k, v in literature.items() if k != "papers"} | {
                         "found": [p["arxiv_id"] for p in literature.get("papers", [])]},
                     library=[entry["reference"] for entry in library], major=major, minor=minor, passed=not major,
-                    previous_check=previous)
+                    previous_check=previous, images=[i.sha256 for i in images])
         check = RecordCheck(check_id=content_hash(body), **body)
         with run_lock(self.catalog.root):
             atomic_json(self.catalog.path(f"checks/{check.check_id}.json"), check.model_dump(mode="json"))
@@ -306,7 +399,7 @@ class RecordChecker:
             out.append({"unit_id": u.unit_id, "source": u.source_name, "page": u.page, "rows": [u.row_low, u.row_high]
                         if u.row_low else None, "text": text, "truncated": len(text) < len(u.text)})
             if anthropic and u.image and (u.asset_sha256, u.page) in visual and len(images) < IMAGES:
-                images.append(self.catalog.asset_path(u.image))
+                images.append(self.catalog.asset_image(u.image))     # the checked bytes themselves (PR-06)
         return out, images
 
     def library(self, revision: str) -> list[dict]:

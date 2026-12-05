@@ -110,12 +110,23 @@ class _Incomplete(ValueError):
     pass
 
 
+def splitting_kev(cls: Any, point: Point) -> float:
+    """The engine's mass splitting δ at ``point``, in keV (``mass_splitting_kev``; an inelastic engine's), else 0: an
+    elastic engine (SM-01)."""
+    found = getattr(cls, "mass_splitting_kev", None)
+    return float(found(point)) if found is not None else 0.0
+
+
 def predict(cls: Any, point: Point, module: ExperimentModule, spin: float) -> FitTrial:
     """Evaluate the real spectrum and the same background profile as Track 2."""
     from adroit.orchestrator.signal import Candidate, _signal
 
-    if hasattr(cls, "domain") and cls.domain(point):
-        raise ValueError(cls.domain(point))
+    # what stops the scattering's prediction: an engine's own ``signal_domain`` (the generic route's: its other domain
+    # reasons are about Ωh², which leave the relic undecided, OB-12), else its domain as before
+    refused = cls.signal_domain(point) if hasattr(cls, "signal_domain") else (
+        cls.domain(point) if hasattr(cls, "domain") else "")
+    if refused:
+        raise ValueError(refused)
     if hasattr(cls, "perturbative"):
         allowed = cls.perturbative(point)
     else:
@@ -125,6 +136,7 @@ def predict(cls: Any, point: Point, module: ExperimentModule, spin: float) -> Fi
     candidate = Candidate(
         label="bounded physical fit",
         mass_gev=point.m_chi,
+        splitting_kev=splitting_kev(cls, point),      # an inelastic engine's δ (SM-01)
         interaction=cls.interaction(point),
         spin=spin,
     )

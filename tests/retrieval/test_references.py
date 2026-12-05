@@ -213,6 +213,11 @@ UNCONFIRMED = {
     "bare_url": ("https://arxiv.org/abs/9999.99999v2", "9999.99999"),
     "bare_arxiv": ("arXiv:9999.99999", "9999.99999"),
     "bare_doi": ("10.9999/nonexistent-audit-paper", "10.9999/nonexistent-audit-paper"),
+    # AL8-01: an identifier in an HTML anchor's visible label, on an ordinary link
+    "html_label": ('<a href="https://example.org/notes">arXiv:9999.99999</a>', "9999.99999"),
+    "html_label_doi": ("<a class='ref' href='https://example.org/notes'>10.9999/nonexistent-audit-paper</a>",
+                       "10.9999/nonexistent-audit-paper"),
+    "markdown_label": ("[arXiv:9999.99999](https://example.org/notes)", "9999.99999"),
 }
 
 
@@ -256,3 +261,59 @@ def test_a_confirmed_link_stays_usable_beside_an_unconfirmed_one() -> None:
     assert cleaned == ("[unitarity](https://arxiv.org/abs/1510.02110v2), https://arxiv.org/pdf/1510.02110 and "
                        + refs.REMOVED)
     assert [r.id for r in refs.find(text)] == ["1510.02110", "9999.99999"]
+
+
+def test_an_anchor_label_is_read_beside_a_confirmed_target_and_an_ordinary_link_is_kept() -> None:
+    """AL8-01: a label naming an unconfirmed identifier on a link to a confirmed paper loses the identifier; the
+    confirmed label and target, and an ordinary link with no identifier, stay as written."""
+    confirmed = [refs.Reference(kind="arxiv", id="1510.02110", verified=True)]
+    text = ('<a href="https://arxiv.org/abs/1510.02110">arXiv:9999.99999</a>; '
+            '<a href="https://arxiv.org/abs/1510.02110">arXiv:1510.02110</a>; '
+            '<a href="https://example.org/notes">our notes</a>')
+    assert [r.id for r in refs.find(text)] == ["1510.02110", "9999.99999"]
+    cleaned = refs.clean(text, confirmed)
+    assert "9999.99999" not in cleaned
+    assert cleaned == ("[" + refs.REMOVED + "](https://arxiv.org/abs/1510.02110); "      # as Markdown links (B1-04)
+                       "[arXiv:1510.02110](https://arxiv.org/abs/1510.02110); [our notes](https://example.org/notes)")
+    known = {"1510.02110": confirmed[0]}
+    assert refs.unverified_in(text, resolver=lambda items: {r.id: known[r.id] for r in items if r.id in known}) \
+        == ["9999.99999"]
+    assert refs.unverified_in(cleaned, resolver=lambda items: {r.id: known[r.id] for r in items if r.id in known}) == []
+
+
+
+@pytest.mark.parametrize("label", ["arXiv:9999.<span>12345</span>", "arXiv:9999&#46;12345", "arXiv:<b>9999.12345</b>"])
+def test_an_identifier_split_or_encoded_in_html_is_read_as_it_renders(label) -> None:
+    """B1-04 (1.0.2; the batch 1 audit, AL8-01's neighbour): a label split by a tag or written with an entity renders
+    as arXiv:9999.12345, which neither the cleaning nor the gate had read. Both read the text as it renders; a
+    confirmed ordinary link is kept, as a Markdown link."""
+    confirmed = [refs.Reference(kind="arxiv", id="1510.02110", verified=True)]
+    text = f'<a href="https://example.org">{label}</a> and <a href="https://arxiv.org/abs/1510.02110">unitarity</a>'
+    assert "9999.12345" in [r.id for r in refs.find(refs.visible(text))]
+    cleaned = refs.clean(text, confirmed)
+    assert "9999" not in cleaned and "12345" not in cleaned
+    assert "[unitarity](https://arxiv.org/abs/1510.02110)" in cleaned
+    known = {"1510.02110": confirmed[0]}
+    resolver = lambda items: {r.id: known[r.id] for r in items if r.id in known}       # noqa: E731
+    assert refs.unverified_in(text, resolver=resolver) == ["9999.12345"]
+    assert refs.unverified_in(cleaned, resolver=resolver) == []
+
+
+def test_text_with_comparisons_is_not_read_as_html() -> None:
+    """Only known inline tags are removed: "m < 2 GeV and g > 0.1" is kept as written."""
+    assert refs.visible("m < 2 GeV and g > 0.1; x<y") == "m < 2 GeV and g > 0.1; x<y"
+
+
+def test_arxiv_s_answer_is_matched_to_its_request_whatever_the_version_and_case() -> None:
+    """The auditor's B34R3-02: a case-sensitive comparison had not matched math.GT/0309136v3 to its request, and splitting at
+    the first "v" had cut an archive such as solv-int. Matched by identity; another paper is not."""
+    def atom(entry_id):
+        return ('<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>' + entry_id + "</id><title>T</title>"
+                "<published>2003-01-01T00:00:00Z</published></entry></feed>")
+    assert set(refs.parse_arxiv(atom("http://arxiv.org/abs/math.GT/0309136v3"), ["math.GT/0309136v1"])) == \
+        {"math.GT/0309136v1"}
+    assert set(refs.parse_arxiv(atom("http://arxiv.org/abs/math.GT/0309136v3"), ["math.gt/0309136"])) == \
+        {"math.gt/0309136"}
+    assert set(refs.parse_arxiv(atom("http://arxiv.org/abs/solv-int/9901001v2"), ["solv-int/9901001"])) == \
+        {"solv-int/9901001"}
+    assert refs.parse_arxiv(atom("http://arxiv.org/abs/solv-int/9901002v2"), ["solv-int/9901001"]) == {}

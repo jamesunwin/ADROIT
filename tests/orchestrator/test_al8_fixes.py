@@ -60,6 +60,47 @@ def test_a_second_narrower_pole_is_never_read_as_allowed() -> None:
     assert searches.cmb(engine, p, False).excluded is None
 
 
+@pytest.mark.parametrize("coupling", ["ga", "b_chi"])
+def test_the_same_model_scanned_in_a_coupling_keeps_its_poles_scales_and_cmb_status(coupling) -> None:
+    """AL9-01: scanned in a coupling, the point's m_χ is that coupling (0.1 or 5 × 10⁻⁷); the scales had been formed
+    from it (2000 and 667), the fast path taken and the CMB "not excluded" (0.018). They are now the dark matter's
+    physical mass's, as scanned in its mass."""
+    from adroit.parameter_space import searches
+    from adroit.parameter_space.portals import generic
+    engine, p = _model({"chi": 5e-7, "mu": 4e-5})
+    by_coupling = generic.GenericModel.of(engine.model_spec(), scan=coupling)
+    q = by_coupling.point()
+    assert q.m_chi != pytest.approx(100.0)                           # the scan coordinate is the coupling
+    assert by_coupling.annihilation_poles(q) == pytest.approx(engine.annihilation_poles(p))
+    assert core.velocity_scales(by_coupling, q) == pytest.approx(core.velocity_scales(engine, p))
+    with pytest.raises(core.CMBUnresolved, match="velocity scale"):
+        core.s_wave(by_coupling, q)
+    assert searches.cmb(by_coupling, q, False).excluded is None
+    assert q.m_chi == by_coupling.point().m_chi                      # the point itself unchanged
+
+
+class _Massive:
+    """A pole fixture whose physical mass is apart from its m_χ (mixing, a vacuum value)."""
+
+    def __init__(self, mass: float) -> None:
+        self.mass = mass
+
+    def annihilation_poles(self, p) -> list[tuple[float, float]]:
+        return [(300.0, 1.0)]
+
+    def dark_matter_mass(self, p) -> float:
+        return self.mass
+
+
+def test_a_mass_shifted_by_mixing_sets_the_scales_and_a_bad_one_leaves_the_cmb_undecided() -> None:
+    """AL9-01: the scales are the physical mass's (120 GeV, not the Lagrangian 100); one that is not a positive number
+    is refused as unresolved, not read."""
+    assert core.velocity_scales(_Massive(120.0), _P()) == [pytest.approx(math.sqrt(abs(4 * 120.0 ** 2 - 300.0 ** 2)) / 120.0)]
+    for bad in (float("nan"), -5.0, float("inf")):
+        with pytest.raises(core.CMBUnresolved, match="not a positive number"):
+            core.velocity_scales(_Massive(bad), _P())
+
+
 class _Fixture:
     """A rate by speed and the poles it declares, for the CMB's rule alone."""
 
@@ -212,6 +253,29 @@ def test_a_narrow_pole_in_the_pairs_amplitudes_is_still_refused() -> None:
     assert "closer than the tree amplitudes resolve" in engine.domain(p)
     assert 200.0 in [m for m, _ in engine.annihilation_poles(p)]
 
+
+
+@pytest.mark.parametrize("mu", [6e-8, 6e-6])
+def test_a_spectator_with_no_dark_matter_vertex_never_reaches_the_relic_solve(mu) -> None:
+    """AL9-02 (1.0.2; the auditor's cycle 9): the spectator's muon coupling lowered to 6 × 10⁻⁸ (width 2.9 × 10⁻¹⁴ GeV) had
+    refused Ωh² (a 200 GeV resonance too narrow to resolve), where at 6 × 10⁻⁶ and at zero it is published with
+    identical rates. Freeze-out reads only the poles a bath pair exchanges."""
+    from adroit.constraints import relic
+    engine, p = _model({"mu": mu}, a_couplings=(0.1, 0.1))
+    without, q = _model({}, a_couplings=(0.1, 0.1))
+    assert 200.0 not in [m for m, _ in engine.resonances(p)]
+    assert engine.domain(p) == ""
+    try:
+        omega = engine.omega_h2(p)
+    except relic.RelicUnresolved as error:
+        pytest.fail(f"refused: {error}")
+    assert omega == pytest.approx(without.omega_h2(q), rel=1e-4)        # the grid's nodes apart, the same rates
+
+
+def test_the_same_boson_with_a_dark_matter_vertex_is_still_in_the_relic_solve() -> None:
+    engine, p = _model({"chi": 6e-6, "mu": 6e-6}, a_couplings=(0.1, 0.1))
+    assert 200.0 in [m for m, _ in engine.resonances(p)]
+    assert "closer than the tree amplitudes resolve" in engine.domain(p)
 
 # --- AL7-04 ----------------------------------------------------------------------------------------------------
 

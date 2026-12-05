@@ -187,7 +187,7 @@ def studies_page(root: Path) -> None:
         for job in running:
             with ui.row().classes("items-center gap-2"):
                 ui.badge("running", color="blue")
-                ui.link(job.title, f"/live?path={rel(root, job.folder)}")
+                ui.link(job.title, "/live?path=" + quote(rel(root, job.folder), safe="/"))
     tree = studies.tree(root)
     with ui.row().classes("items-baseline gap-4 mt-2"):
         ui.label(f"{len(tree)} studies").classes("text-gray-600")
@@ -241,6 +241,8 @@ def studies_page(root: Path) -> None:
             title = f.title                                 # its version's (``study_headline.listed``; DC-01)
             with ui.row().classes("items-center gap-2 no-wrap").style(f"margin-left: {0 if active else depth * 28}px"):
                 ui.badge(word, color=KIND_COLOUR.get(f.kind, "grey"))
+                from adroit.ui.annotations import star
+                star(root, Path(listed_as.folder), bool(note and note.favourite))       # OB-13
                 ui.link(note.label if note and note.label else title,
                         "/study?path=" + quote(rel(root, listed_as.folder), safe="/"))   # a name with & or # too
                 from adroit.ui.deletion import confirm_study, delete_button
@@ -301,9 +303,10 @@ def _failed_runs(root: Path) -> None:
         for job in failed:
             with ui.row().classes("items-center gap-2"):
                 ui.badge(job.status, color=STATUS_COLOUR[job.status])
-                ui.link(job.title, f"/live?path={rel(root, job.folder)}")
+                ui.link(job.title, "/live?path=" + quote(rel(root, job.folder), safe="/"))
                 if FORMS.get(job.kind):
-                    ui.link("start over", FORMS[job.kind]).classes("text-sm")
+                    from adroit.orchestrator.recovery import form_for
+                    ui.link("start over", form_for(job)).classes("text-sm")   # filled where it can be (OB-02)
                 ui.link("what to do", "/activity").classes("text-sm")
                 delete_button(lambda folder=job.folder: confirm_run(root, Path(folder),
                                                                     lambda: ui.navigate.to("/studies")), "run")
@@ -433,20 +436,24 @@ def _part(render, *shown):
     return update
 
 
+RESUME_LABEL = {"track1": "Resume constraining the model", "single-idea": "Resume explaining the signal"}
+
+
 def _live_head(folder: Path, kind: str, status: str, progress, unreadable: str, resumable: bool) -> None:
     """A run's progress, why its progress record cannot be read (named, the view goes on: M3), and for an
-    interrupted Track 1 run with a scientific checkpoint, Resume."""
+    interrupted run of a resumable kind (``engine.RESUMABLE``: Constrain a model, Explain a signal) with a scientific
+    checkpoint, Resume (IR-02: Explain a signal's had been on its Activity card only)."""
     _progress(progress)
     if unreadable:
         ui.label(unreadable).classes("text-sm text-orange-800").mark("unreadable_progress")
-    if kind == "track1" and status in ("failed", "cancelled") and resumable:
+    if kind in engine.RESUMABLE and status in ("failed", "cancelled") and resumable:
         def resume() -> None:
             try:
                 engine.resume(folder)
                 ui.notify("Resuming completed scientific checkpoints")
             except ValueError as error:
                 ui.notify(str(error))
-        ui.button("Resume constraining the model", on_click=resume)
+        ui.button(RESUME_LABEL.get(kind, "Resume"), on_click=resume).mark("live_resume")
 
 
 LIVE_WITHHELD = {
@@ -578,11 +585,11 @@ def _links(root: Path, s: studies.Study) -> None:
     if s.parent:
         with ui.row().classes("items-center gap-2"):
             ui.label("from")
-            ui.link(Path(s.parent).name, f"/study?path={rel(root, s.parent)}")
+            ui.link(Path(s.parent).name, "/study?path=" + quote(rel(root, s.parent), safe="/"))
     if s.children:
         ui.label("Studies made from this one:").classes("mt-1")
         for child in s.children:
-            ui.link(Path(child).name, f"/study?path={rel(root, child)}").classes("ml-4")
+            ui.link(Path(child).name, "/study?path=" + quote(rel(root, child), safe="/")).classes("ml-4")
 
 
 STUDY_PURPOSE = {
@@ -596,23 +603,51 @@ STUDY_PURPOSE = {
 }
 
 
+async def study_async(root: Path, path: str) -> None:
+    """``study``, served without holding the server (OB-01: a study of 48 MB had taken 8 s, and every other page had
+    waited): its version, the slow part, is read off the server's own thread while other pages are answered; the page
+    is then built from it (its large parts folded, built when opened: ``lazy_expansion``) and sent whole, as before."""
+    from nicegui import run
+    from adroit.evidence.version import Unsettled, resolve
+    folder = inside(root, path)
+    if not (folder / studies.FILE).exists():
+        not_a_study(root, folder, path)
+        return
+    try:
+        found = await run.io_bound(resolve, folder, presentation=True)
+    except Unsettled as error:
+        found = error
+    _study_page(root, folder, path, found)
+
+
 def study(root: Path, path: str) -> None:
     """A study: a summary card (kind, verdict, cost, time, run again), its parent and children, the forms that
-    continue it, and its report with plots."""
+    continue it, and its report with plots (``study_async`` serves it; this, read in place, for a caller that holds
+    the page anyway)."""
     folder = inside(root, path)
     if not (folder / studies.FILE).exists():
         not_a_study(root, folder, path)
         return
     from adroit.evidence.version import Unsettled, resolve
+    try:
+        found = resolve(folder, presentation=True)
+    except Unsettled as error:
+        found = error
+    _study_page(root, folder, path, found)
+
+
+def _study_page(root: Path, folder: Path, path: str, found) -> None:
+    """The study page of ``found`` (its version, or the ``Unsettled`` reading that found none)."""
+    from adroit.evidence.version import Unsettled
+    held: dict = {}                     # the annotation panel's favourite checkbox, which the star keeps in step
     # one version of the study: its result, evidence, record, report and figures read as one checked transaction
     # (the version handle, the owner, 2026-11-03), and everything the page shows and each action it offers is of it:
     # the badge, its certification, the points, the continuation panels (the auditor's CV recheck, CW-01; its CW recheck,
     # CX-02), the input history, the report and its figures (its CX recheck, CY-02, CY-03), the record's title, cost and
     # dates only where the record names that result (its version-identity audit, VI-01), and the identities the
     # downloads and the reanalyses require (VI-03, DC-04)
-    try:
-        found = resolve(folder, presentation=True)
-    except Unsettled as error:
+    if isinstance(found, Unsettled):
+        error = found
         header("This study is changing", "Its files changed each time this page read them together, so no version of "
                "it is shown. Reload the page when its run has finished writing.")
         ui.label(str(error)).classes("text-orange-800").mark("study_unsettled")
@@ -638,6 +673,13 @@ def study(root: Path, path: str) -> None:
     else:
         header(s.title, STUDY_PURPOSE.get(s.kind, "A saved analysis and its report.") +
                " Its inputs are pinned: later data need a new run.")
+        from adroit.orchestrator import annotations as an
+        from adroit.ui.annotations import star
+        with ui.row().classes("items-center gap-1"):
+            held["star"] = star(root, folder,
+                                bool((an.load(root).get(an.key(root, folder)) or an.Annotation()).favourite),
+                                lambda on: held.get("panel") is not None and held["panel"].shown_as(on))
+            ui.label("favourite").classes("text-sm text-gray-600")
         ui.label("This analysis has been successfully saved in Studies.").classes("text-green-800") \
             .mark("saved_in_studies")                                  # the owner's JU1, 2026-11-16
     _summary(root, found, s, read)
@@ -651,7 +693,10 @@ def study(root: Path, path: str) -> None:
     from adroit.ui.exports import download_menu
     download_menu(found)
     from adroit.ui.annotations import annotation_card
-    annotation_card(root, folder)
+    checkbox = annotation_card(root, folder, lambda saved: held.get("star") is not None and
+                               held["star"].shown_as(saved.favourite))
+    if checkbox is not None:            # the star beside the title and the panel's checkbox agree, both ways (OS-08)
+        held["panel"] = checkbox
     if not other:
         from adroit.ui.revisit import study_updates
         study_updates(root, found)
@@ -704,15 +749,40 @@ def study_report(root: Path, found) -> None:
         _headline_and_details(unbound(report.text), lambda part: with_files(part, root, folder))
 
 
+LAZY_REPORT_CHARS = 60_000      # a report's details longer than this are built when opened (OB-01)
+
+
+def lazy_expansion(title: str, build, mark: str = "", eager: bool = False):
+    """An expansion whose content ``build`` makes the first time it is opened (OB-01: a large study's points and report
+    had been built with its page, which held the server meanwhile); ``eager``: built at once, as before."""
+    box = ui.expansion(title).classes("w-full")
+    if mark:
+        box.mark(mark)
+    built = {"done": False}
+
+    def fill(_=None) -> None:
+        if built["done"] or not (eager or box.value):
+            return
+        built["done"] = True
+        with box:
+            build()
+    if eager:
+        fill()
+    else:
+        box.on_value_change(fill)
+    return box
+
+
 def _headline_and_details(text: str, figures) -> None:
     """A report on its study's page (the owner's JU1, 2026-11-16: "a page with headline statements"): its opening, down
-    to its plots, shown; the rest under "See details", closed; on the page the checklist's "to be built" column is left
-    out (it is for those building ADROIT; the report file keeps it). ``figures`` embeds a part's figures."""
+    to its plots, shown; the rest under "See details", closed, and built when opened where it is long
+    (``LAZY_REPORT_CHARS``, OB-01); on the page the checklist's "to be built" column is left out (it is for those
+    building ADROIT; the report file keeps it). ``figures`` embeds a part's figures."""
     head, rest = split_at_figures(without_build_column(text))
     ui.markdown(readable_report(figures(head))).classes("w-full")
     if rest.strip():
-        with ui.expansion("See details").classes("w-full").mark("report_details"):
-            ui.markdown(readable_report(figures(rest))).classes("w-full")
+        lazy_expansion("See details", lambda: ui.markdown(readable_report(figures(rest))).classes("w-full"),
+                       "report_details", eager=len(rest) <= LAZY_REPORT_CHARS)
 
 
 FIGURE_LINE = re.compile(r"^!\[[^\]]*\]\([^)]+\)\s*$")
@@ -780,7 +850,7 @@ def _result_withheld(root: Path, folder: Path, path: str, damage: str) -> None:
     if damage == MISSING and _running(folder):
         ui.label("Its run is still going, and has not written its result yet; what depends on the result (promotion, "
                  "approval, the points) appears when it has.").classes("text-gray-700").mark("result_pending")
-        ui.link("the run's live view and log", f"/live?path={path}").classes("text-sm")
+        ui.link("the run's live view and log", "/live?path=" + quote(path, safe="/")).classes("text-sm")
         return
     fix = ("its run did not leave it, or it was moved; restore it, or run the study again"
            if damage == MISSING else "repair or move the file")
@@ -833,7 +903,7 @@ def not_a_study(root: Path, folder: Path, path: str) -> None:
         header(result.headline, "This folder holds no study record: it is not a physics study. Its output is reviewed "
                "on the page the button opens.")
         show_outcome(result, outcomes.cost(folder, job))
-        ui.link("the run's live view and log", f"/live?path={path}").classes("text-sm")
+        ui.link("the run's live view and log", "/live?path=" + quote(path, safe="/")).classes("text-sm")
         return
     draft = outcomes.draft_outside_job(folder)
     if draft is not None:
@@ -1041,7 +1111,7 @@ def auto_tick(confirm, models=()):
     return how
 
 
-def budget_form(label: str = "the most this run may spend ($)", models=()):
+def budget_form(label: str = "the most this run may spend ($)", models=(), mark: str = ""):
     """A typed budget gate: an amount and a confirmation, ticked for the person by the auto-approve setting while
     ``models`` (the page's model choices) hold their defaults (``auto_tick``). Returns a function giving the check,
     which says how the box was ticked (``BudgetCheck.approval``)."""
@@ -1050,6 +1120,8 @@ def budget_form(label: str = "the most this run may spend ($)", models=()):
         amount = hint(ui.number(label, value=1.0, min=0.0, max=forms.CAP_USD, step=0.5),
                       "a hard cap: nothing is sent that could exceed it; a run usually settles well below")
         confirm = ui.checkbox("I approve this spend")
+        if mark:                                  # one form among several on a page, found by its own mark
+            confirm.mark(f"{mark}_approve")
         how = auto_tick(confirm, models)
     note = ui.label("").classes("text-sm text-gray-600")
 
@@ -1072,10 +1144,13 @@ def global_significance(result) -> str:
     """The search's global significance, once, for the whole ranking: the look-elsewhere-corrected p and Z of the
     largest local excess over every candidate tried, by its method (``SignalResult.global_*``), as the report states
     it; not any one candidate's."""
-    p = result.global_p_closed_form if result.global_p_closed_form is not None else result.global_p_toys
     method = result.global_method or "one-event closed form"
     from adroit.orchestrator.signal import significance_parts
-    z, shown = significance_parts(result.global_z, p, result.global_toys, result.global_p_interval, '.2g')   # PT-03
+    if result.global_p_closed_form is not None:      # computed, as the report states it, never a toy bound (PT-03)
+        z, shown = f"{result.global_z:.2f}σ", f"p = {result.global_p_closed_form:.2g}"
+    else:
+        z, shown = significance_parts(result.global_z, result.global_p_toys, result.global_toys,
+                                      result.global_p_interval, '.2g')   # PT-03
     text = (f"Global significance of the largest local excess, over every candidate tried: {z} "
             f"({shown}, {method}). It belongs to the search, not to any one candidate. In the table, the "
             "compatibility p is each candidate's agreement between this search and the null searches (high is "
@@ -1177,7 +1252,7 @@ def launch_promotion(root: Path, folder: Path, which: str, uv: bool, check,inclu
         command+=['--include-excluded']
     job = engine.launch(command, job_folder, f"promote {which}",
                         confirmed_budget=budget, approval=approval)
-    submission.go(f"/live?path={rel(root, job.folder)}")
+    submission.go("/live?path=" + quote(rel(root, job.folder), safe="/"))
 
 
 def _approval_row(m: ModelResult) -> dict:

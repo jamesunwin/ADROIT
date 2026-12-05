@@ -79,15 +79,23 @@ def fetch_arxiv_abstracts(query: str, n: int) -> list[Abstract]:
 
 def search(c: CandidateSketch, fetch: Fetch | None = None, cache_path: Path | None = None,
            per_query: int = PER_QUERY) -> list[Abstract]:
-    """The distinct abstracts the candidate's queries return, cached by query."""
+    """The distinct abstracts the candidate's queries return, at most ``per_query`` each, cached by query with the depth
+    fetched (LT16-03: a later call asking for more had been given the earlier call's number). A cached answer serves
+    any depth up to its own, sliced; one shorter than its depth is the whole answer, for any depth; otherwise more are
+    fetched. An entry of the earlier form (a bare list) counts as fetched at ``PER_QUERY``."""
     path = cache_path or get_settings().data_dir / "literature_cache.json"
     cache = json.loads(path.read_text()) if path.exists() else {}
     found: dict[str, Abstract] = {}
     for q in queries(c):
-        if q not in cache:
-            cache[q] = [a.model_dump() for a in (fetch or fetch_arxiv_abstracts)(q, per_query)]
+        entry = cache.get(q)
+        if isinstance(entry, list):
+            entry = {"depth": PER_QUERY, "results": entry}
+        if entry is None or (per_query > entry["depth"] and len(entry["results"]) >= entry["depth"]):
+            entry = {"depth": per_query,
+                     "results": [a.model_dump() for a in (fetch or fetch_arxiv_abstracts)(q, per_query)]}
+            cache[q] = entry
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(cache, indent=1))
-        for a in cache[q]:
+        for a in entry["results"][:per_query]:
             found.setdefault(a["arxiv_id"], Abstract.model_validate(a))
     return list(found.values())

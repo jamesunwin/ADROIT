@@ -146,6 +146,22 @@ def slha(particles: list[dict], decays: dict[int, tuple[float, list[tuple[float,
     return "\n".join(lines) + "\n"
 
 
+def failure(done) -> str:
+    """Why the driver failed: its own structured reason on stdout ({"status": "error", "error": …}), with its stderr's
+    end as context; or what is known where neither says (ED-04: stderr alone had been read, and an empty one had
+    raised RuntimeError(''))."""
+    reason = ""
+    try:
+        data = json.loads(done.stdout or "")
+        if isinstance(data, dict):
+            reason = str(data.get("error") or "")
+    except ValueError:
+        pass
+    stderr = (done.stderr or "").strip()[-2000:]
+    said = " | ".join(filter(None, [reason, stderr]))
+    return said or f"the SModelS driver exited with status {done.returncode} and gave no reason"
+
+
 def run(files: list[str], timeout_s: int = 3600) -> list[dict]:
     """SModelS on SLHA texts, in one batch (the database is loaded once); results cached by the text."""
     missing = [text for text in dict.fromkeys(files) if _key(text) not in _RESULTS]
@@ -163,7 +179,7 @@ def run(files: list[str], timeout_s: int = 3600) -> list[dict]:
                                   input=json.dumps(request), capture_output=True, text=True, timeout=timeout_s,
                                   env=child_environment())
             if done.returncode:
-                raise RuntimeError(done.stderr[-2000:])
+                raise RuntimeError(failure(done))
             rows = json.loads(done.stdout)["points"]
             if len(rows) != len(missing) or any(not isinstance(r, dict) for r in rows):
                 raise RuntimeError("SModelS returned an incomplete/malformed batch")

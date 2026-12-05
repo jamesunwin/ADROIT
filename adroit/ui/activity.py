@@ -8,9 +8,9 @@ from urllib.parse import urlencode
 
 from nicegui import ui
 
-COLOUR = {'running': 'blue', 'completed': 'green', 'budget': 'orange', 'dependency': 'red', 'input': 'red',
+COLOUR = {'running': 'blue', 'completed': 'green', 'budget': 'orange', 'dependency': 'red', 'provider': 'orange', 'input': 'red',
           'interrupted': 'grey', 'failed': 'red'}
-WORD = {'running': 'running', 'completed': 'completed', 'budget': 'budget stopped', 'dependency': 'missing dependency',
+WORD = {'running': 'running', 'completed': 'completed', 'budget': 'budget stopped', 'dependency': 'missing dependency', 'provider': 'live call incomplete',
         'input': 'invalid input', 'interrupted': 'interrupted', 'failed': 'failed'}
 
 
@@ -66,8 +66,8 @@ def _card(root: Path, job, diagnosis) -> None:
             ui.link('the full log', '/live?' + urlencode({'path': path})).classes('text-sm')
         if diagnosis.kind in ('failed', 'interrupted') and not any(a.kind in ('resume', 'cancel')
                                                                    for a in diagnosis.actions):
-            ui.label('It cannot be continued from here: the workbench resumes only a Constrain-a-model run that kept '
-                     'a checkpoint. Start it over, or delete it.').classes('text-xs text-gray-500') \
+            ui.label('It cannot be continued from here: the workbench resumes only a Constrain-a-model or an '
+                     'Explain-a-signal run that kept a checkpoint of its plane. Start it over, or delete it.').classes('text-xs text-gray-500') \
                 .mark('not_resumable')
 
 

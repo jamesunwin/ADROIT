@@ -8,6 +8,7 @@ script only, so they could not be reconstructed. Each control's exact replacemen
 control is caught.
 """
 
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -28,11 +29,19 @@ OPEN = "tests/model_building/test_usable_models_open_items.py::"
 U = "tests/ui/test_usable_models_ui.py::"
 REC = "tests/model_building/test_usable_models_recheck.py::"
 
-# (label, file, exact text, its replacement, the tests that must then fail)
+# (label, file, exact text, its replacement, the tests that must then fail); a control removing a protection held in
+# several places gives a list of (file, exact text, replacement) as its file, and None for the text and replacement
 CONTROLS = [
-    ("approval refusal", "adroit/orchestrator/model_intake.py",
-     "        if not verdict.ok:\n            raise ValueError(NOT_SAVED", "        if False:\n            raise ValueError(NOT_SAVED",
-     [U + "test_an_unusable_model_is_not_saved_and_its_missing_values_make_one_that_is"]),
+    # B34-10 (1.0.2): approval is refused at the intake and again by the library's save, so removing one guard left
+    # the other refusing, and the test failed only on its message's wording; both are removed, and the test is the
+    # semantic one (nothing unusable is saved)
+    ("approval refusal", [("adroit/orchestrator/model_intake.py",
+                           "        if not verdict.ok:\n            raise ValueError(NOT_SAVED",
+                           "        if False:\n            raise ValueError(NOT_SAVED"),
+                          ("adroit/library/personal.py",
+                           "        if not verdict.ok:\n            raise ValueError(NOT_SAVED+'; '.join(verdict.blocking))",
+                           "        if False:\n            raise ValueError(NOT_SAVED+'; '.join(verdict.blocking))")],
+     None, None, [U + "test_an_unusable_model_is_refused_and_nothing_is_saved"]),
     ("offer filter", "adroit/orchestrator/model_intake.py", "        if verdict.ok:\n            offered.append(c)",
      "        if True:\n            offered.append(c)",
      [U + "test_the_intakes_offer_keeps_only_usable_candidates_whatever_made_them"]),
@@ -76,8 +85,8 @@ CONTROLS = [
     ("UM-01 a zero-valued term joins nothing", UM, "        if _zero_at(t, known):\n            continue\n", "",
      [A + "test_a_zero_valued_portal_is_not_a_route_whatever_engine_maps_it"]),
     ("UM-01 the Track 1 picker", LIBRARY,
-     "        if track and run_status(current,track,r.spec,r.derivation):",
-     "        if track=='track2' and run_status(current,track,r.spec,r.derivation):",
+     "        if track and run_status(support(r.spec,r.derivation),track,r.spec,r.derivation):",
+     "        if track=='track2' and run_status(support(r.spec,r.derivation),track,r.spec,r.derivation):",
      [A + "test_a_legacy_revision_its_engine_refuses_is_left_out_of_the_track1_picker"]),
     ("UM-02 every save refuses", PERSONAL,
      "        if not verdict.ok:\n            raise ValueError(NOT_SAVED+'; '.join(verdict.blocking))",
@@ -110,7 +119,7 @@ CONTROLS = [
      [A + "test_a_model_whose_own_matching_is_zero_at_its_values_is_not_saved"]),
     # the open items, closed before the release (the owner, 2026-11-21: no deferrals)
     ("L-7 a number-breaking term marked", AGENT,
-     '+ (f" [breaks {moved}\'s number: splits {moved} into separate particles]" if moved else ""))', '+ "")',
+     '+ (f" [breaks {moved}\'s number"', '+ ("" if True else f" [breaks {moved}\'s number"',
      [OPEN + "test_a_term_that_breaks_a_complex_fields_number_is_marked_and_the_true_portal_runs"]),
     ("L-7 its value stated", UM, " + _number_notes(spec, kept, couplings)", "",
      [OPEN + "test_a_term_that_breaks_a_complex_fields_number_is_marked_and_the_true_portal_runs"]),
@@ -166,7 +175,12 @@ CONTROLS = [
      "                links[group].add(f.name)\n    portal = spec.scalar_potential ",
      [REC + "test_a_zero_gauge_coupling_is_no_route_however_the_fields_are_charged"]),
     ("UO-02 a pole found exactly", DERIVATION,
-     "    if exact.has(sympy.zoo, sympy.nan, sympy.oo, -sympy.oo) or exact.is_finite is False:", "    if False:",
+     "    if exact.has(sympy.zoo, sympy.nan, sympy.oo, -sympy.oo) or exact.is_finite is False:\n"
+     "        raise NotFinite(f\"{expression!r} is not finite at these values (a pole or an undefined value)\")\n"
+     "    result = complex(exact.evalf())                  # the number from the inputs as stored, too (UO-14)\n"
+     "    if not (math.isfinite(result.real) and math.isfinite(result.imag)):\n"
+     "        raise NotFinite(f\"{expression!r} is not finite at these values ({result})\")\n",
+     "    result = complex(exact.evalf())\n",
      [REC + "test_a_matching_with_no_finite_value_is_refused_by_the_gate_and_the_catalog[pole]"]),
     ("UO-02 the gate says it", PERSONAL,
      "        return f'its own matching has no finite value at the stated values: {error}'", "        return ''",
@@ -180,7 +194,7 @@ CONTROLS = [
     ("UO-04 one answer for every track", LIBRARY, "    if spec is not None and not reasons:", "    if False:",
      [U + "test_old_models_are_ready_only_where_they_can_run_and_the_pickers_agree"]),
     # the second live gate's findings, L-8 to L-10 (plan section 13)
-    ("L-8 a saddle climbed out of", UM, "                if climbs == SADDLE_CLIMBS:", "                if True:",
+    ("L-8 a saddle climbed out of", UM, "                if x > reach:", "                if True:",
      [OPEN + "test_a_trial_mass_at_a_saddle_is_raised_until_the_dark_matter_has_its_stated_mass"]),
     ("L-9 a right-handed current accepted", FEYNMAN,
      '    if weyl[0] and (fa.chirality != fb.chirality or term.lorentz != "vector"):',
@@ -216,27 +230,71 @@ CONTROLS = [
 ]
 
 
+FAILED_TEST = re.compile(r"^FAILED (\S+)", re.M)
+
+
+def outcome(code: int | None, output: str) -> tuple[str, list[str]]:
+    """("caught", the failed tests) only for pytest's exit 1 with at least one named failed test (``-rf``); "passed"
+    for exit 0; "error" for anything else: a collection or usage error (2, 3, 4), no test run (5), or a launch that
+    failed (None). UO-05: any non-zero exit had counted as a caught mutation, a start-up failure among them."""
+    failed = FAILED_TEST.findall(output)
+    if code == 1 and failed:
+        return "caught", failed
+    if code == 0:
+        return "passed", []
+    return "error", failed
+
+
+def _pytest(tests: list[str]) -> tuple[int | None, str]:
+    try:
+        run = subprocess.run([sys.executable, "-m", "pytest", "-q", "-rf", "-p", "no:cacheprovider", "--no-header",
+                              *tests], cwd=ROOT, capture_output=True, text=True)
+    except OSError as error:                             # the launch itself failed
+        return None, f"{type(error).__name__}: {error}"
+    return run.returncode, run.stdout + run.stderr
+
+
 def main() -> int:
-    """Run every control; the number missed is the exit code's truth (0: all caught)."""
-    missed = 0
-    for label, path, old, new, tests in CONTROLS:
-        p = ROOT / path
-        original = p.read_text()
-        if original.count(old) != 1:
-            print(f"STALE: {label}: the text to replace occurs {original.count(old)} times in {path}")
-            missed += 1
+    """Run every control: its tests once unmutated, which must pass, then with the mutation, which must fail them by
+    name (``outcome``). Each control's output is kept (``negative_controls_output/`` beside this file). The exit code
+    is 0 only if every control was established and caught; a missed, stale or erroneous control is counted apart."""
+    out = Path(__file__).resolve().parent / "negative_controls_output"
+    out.mkdir(exist_ok=True)
+    counts = {"caught": 0, "MISSED": 0, "STALE": 0, "ERROR": 0}
+    for n, (label, path, old, new, tests) in enumerate(CONTROLS):
+        edits = path if isinstance(path, list) else [(path, old, new)]
+        originals = {e[0]: (ROOT / e[0]).read_text() for e in edits}
+        stale = [(f, originals[f].count(o)) for f, o, _ in edits if originals[f].count(o) != 1]
+        if stale:
+            print(f"STALE: {label}: " + "; ".join(f"the text to replace occurs {k} times in {f}" for f, k in stale))
+            counts["STALE"] += 1
+            continue
+        base_code, base_output = _pytest(tests)
+        (out / f"{n:02d}_baseline.log").write_text(base_output)
+        if outcome(base_code, base_output)[0] != "passed":
+            print(f"ERROR: {label}: its tests do not pass unmutated (exit {base_code}); not established")
+            counts["ERROR"] += 1
             continue
         try:
-            p.write_text(original.replace(old, new))
-            run = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--no-header",
-                                  *tests], cwd=ROOT, capture_output=True, text=True)
-            caught = run.returncode != 0
+            for f, o, r in edits:
+                (ROOT / f).write_text((ROOT / f).read_text().replace(o, r))
+            code, output = _pytest(tests)
         finally:
-            p.write_text(original)
-        missed += not caught
-        print(f"{'caught' if caught else 'MISSED'}: {label}")
-    print("all caught" if not missed else f"{missed} not caught")
-    return 1 if missed else 0
+            for f, text in originals.items():
+                (ROOT / f).write_text(text)
+        (out / f"{n:02d}_mutated.log").write_text(output)
+        kind, failed = outcome(code, output)
+        if kind == "caught":
+            counts["caught"] += 1
+            print(f"caught: {label} ({', '.join(failed)})")
+        elif kind == "passed":
+            counts["MISSED"] += 1
+            print(f"MISSED: {label}")
+        else:
+            counts["ERROR"] += 1
+            print(f"ERROR: {label}: pytest exit {code}, no named failure; not a catch")
+    print("; ".join(f"{v} {k}" for k, v in counts.items()) + f"; outputs in {out}")
+    return 0 if counts["caught"] == len(CONTROLS) else 1
 
 
 if __name__ == "__main__":

@@ -1972,6 +1972,10 @@ def lhc_search(cls, p: Point, unverified: bool, prefetched: dict | None = None) 
     if r >= 1:
         return Outcome(name=LHC, excluded=True, ratio=r, value=r, coverage=coverage or {},
                        why=str(result.get("analysis", "")), source="SModelS 3.2.1")
+    if result.get("not_finite_results"):     # a comparison not completed beside ones that do not exclude (ED-01)
+        return Outcome(name=LHC, excluded=None, value=r, coverage=coverage or {}, source="SModelS 3.2.1",
+                       why=f"the finite SModelS ratios do not exclude (largest r = {r:.2g}), but "
+                           f"{result['not_finite_results']} of its predictions gave a ratio that is not a number")
     incomplete = coverage is None or result.get("coverage_sigmacut_fb") != 0 or any(
         row.get("total_xsec_fb") is None or not math.isfinite(row["total_xsec_fb"])
         or row["total_xsec_fb"] > 0 for row in (coverage or {}).values())

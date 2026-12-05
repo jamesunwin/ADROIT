@@ -13,6 +13,7 @@ The process cases start real processes, all the test's own, and end every one.""
 from __future__ import annotations
 
 import os
+import shlex
 import signal
 import subprocess
 import sys
@@ -232,8 +233,7 @@ def test_a_live_leader_with_its_start_still_proves_its_group(tmp_path):
 
 # --- DW-04 -------------------------------------------------------------------------------------------------------------
 
-ORPHAN = '''#!{python}
-import subprocess, sys
+ORPHAN = '''import subprocess, sys
 subprocess.Popen([sys.executable, "-c",
                   "import os, time; open({record!r}, 'w').write(str(os.getpid())); time.sleep(20)"],
                  start_new_session=True)
@@ -243,8 +243,12 @@ subprocess.Popen([sys.executable, "-c",
 
 def _program(tmp_path: Path, tail: str = "") -> tuple[Path, Path]:
     record = tmp_path / "descendant"
-    program = tmp_path / "oi"
-    program.write_text(ORPHAN.format(python=sys.executable, record=str(record), tail=tail))
+    program, body = tmp_path / "oi", tmp_path / "oi.py"
+    body.write_text(ORPHAN.format(record=str(record), tail=tail))
+    # a shell line that becomes the interpreter (exec: the same process), never "#!<python>": an interpreter line
+    # ends at its first space, so a checkout in a folder with one could not start the program (the 1.0.2 release
+    # checks, run from "…/My Mac (James’s MacBook Pro)/…": Permission denied, 14 tests)
+    program.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(body))} "$@"\n')
     program.chmod(0o700)
     return program, record
 
@@ -356,3 +360,43 @@ def test_the_workbench_and_the_command_line_name_the_tool_s_refusal(monkeypatch)
                                     "--expected-hash", "0" * 64, "--tolerance", "0.05"])
     assert done.exit_code == 1 and not isinstance(done.exception, oi.OptimumIntervalUnavailable)
     assert "Not validated: " in done.output and "μ = -1.0" in done.output
+
+
+@pytest.mark.parametrize("kind", ["track1", "single-idea"])
+def test_a_dead_leader_s_surviving_workers_withhold_resume_and_stay_tracked(tmp_path, kind):
+    """The interruption audit's IR-01 (medium): a job's runner and calculation leader killed while its workers lived;
+    Resume was offered and accepted, replaced the job's record of that calculation with the new one's, and Cancel then
+    stopped only the new one. Now, while they live: Resume launches nothing and keeps the record and its note, the
+    recovery offers no Resume and names them, and nothing signals them (they are not proven the job's: DW-03). Once
+    they have ended, Resume is offered and starts."""
+    from adroit.orchestrator.recovery import diagnose
+    script, record = tmp_path / "group.py", tmp_path / "child"
+    script.write_text(GROUP)
+    leader = subprocess.Popen([sys.executable, str(script), str(record)], start_new_session=True)
+    leader.wait(timeout=10)
+    child = int(record.read_text())
+    try:
+        folder = tmp_path / "job"
+        (folder / ".track1-checkpoint").mkdir(parents=True)
+        (folder / ".track1-checkpoint/manifest.json").write_text("{}")
+        note = engine.UNPROVEN.format(pids=child, group=leader.pid)
+        engine.save(engine.Job(title="t", kind=kind, command=[kind], folder=str(folder), status="failed",
+                               calculation=leader.pid, calculation_started=946684800.0, note=note))
+        launched = []
+        popen = lambda *a, **k: launched.append(a) or SimpleNamespace(pid=0)       # noqa: E731
+        with pytest.raises(ValueError, match="Not resumed: its earlier calculation may have left processes running"):
+            engine.resume(folder, popen=popen)
+        kept = engine.load(folder)
+        assert launched == [] and kept.status == "failed" and kept.calculation == leader.pid and kept.note == note
+        held = diagnose(kept, [], folder)
+        assert not any(a.kind == "resume" for a in held.actions) and str(child) in held.summary
+        assert "resumed once they have ended" in held.summary
+        assert not _gone(child)                                         # never signalled
+    finally:
+        _end([child])
+    for _ in range(100):
+        if _gone(child):
+            break
+        time.sleep(0.05)
+    assert any(a.kind == "resume" for a in diagnose(engine.load(folder), [], folder).actions)
+    assert engine.resume(folder, popen=popen).status == "running" and len(launched) == 1

@@ -57,7 +57,9 @@ def test_the_audits_majorana_z_portal_is_pending_with_sd_neutron_named(module_li
     assert any("SD-neutron" in reason and "no validated limit" in reason for reason in d.pending)
     factor = dd_channels.single_kind_factor(PICO, "SD-proton", 300.0, float(f"{n.c4_n / n.c4_p:.6g}"))
     assert 1.0 < factor < 1.06                            # fluorine's own rate ratio with the neutron coupling
-    assert d.kind == "SD-proton" and d.ratio == pytest.approx(factor * conventions.sigma_sd_cm2(n.c4_p, 300.0) / 1.35e-40)
+    central = factor * conventions.sigma_sd_cm2(n.c4_p, 300.0) / 1.35e-40
+    # the point's ratio is its band's lower end, as for any band; here the band is the rate ratio's accuracy (V1-03)
+    assert d.kind == "SD-proton" and d.ratio == pytest.approx(central * (1 - dd_channels.RATE_RATIO_ACCURACY))
 
 
 def test_a_pure_neutron_spin_dependent_model_is_pending(module_limits) -> None:

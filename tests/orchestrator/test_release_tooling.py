@@ -419,3 +419,71 @@ def test_the_operator_table_envelope_uses_only_validated_finite_limits() -> None
     assert tab.envelope(rows, [1.0, 2.0, 3.0]) == [1.0, None, 4.0]
     from adroit.parameter_space.operator_limits import table
     assert all(v is None for v in table("anapole")["mu_up"])           # R6: no module validated for O8/O9
+
+
+def test_a_step_over_its_budget_stops_its_whole_process_group(tmp_path) -> None:
+    """RC-01 (1.0.2): a step stopped at its budget had left its own children running (the browser layer's Chrome and
+    workbench). Its process group is stopped now: a grandchild that would outlive the budget is gone."""
+    import importlib.util
+    import os
+    import sys
+    import time
+    spec = importlib.util.spec_from_file_location("release_checks", ROOT / "scripts" / "release_checks.py")
+    rc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rc)
+    marker = tmp_path / "grandchild.pid"
+    script = ("import subprocess, sys, time; "
+              f"p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
+              f"open({str(marker)!r}, 'w').write(str(p.pid)); time.sleep(60)")
+    output, code = rc._run_group([sys.executable, "-c", script], dict(os.environ), timeout=3, cwd=tmp_path)
+    assert code is None and "timed out after 3 s" in output
+    pid = int(marker.read_text())
+    time.sleep(0.5)
+    with pytest.raises(ProcessLookupError):
+        os.kill(pid, 0)
+
+
+def test_a_child_ignoring_sigterm_with_its_output_elsewhere_is_stopped_too(tmp_path) -> None:
+    """The auditor's B34-08 (medium): the parent exited at once on SIGTERM, its pipes closed, and the loop stopped before
+    SIGKILL reached a same-group child that ignored SIGTERM and had sent its output elsewhere; the step was said
+    stopped while the child ran on. Both kinds of child are gone when the handler returns, and it says so."""
+    import importlib.util
+    import os
+    import sys
+    spec = importlib.util.spec_from_file_location("release_checks", ROOT / "scripts" / "release_checks.py")
+    rc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rc)
+    rc.STOP_GRACE_S = 2
+    markers = [tmp_path / "stubborn.pid", tmp_path / "piped.pid"]
+    stubborn = ("import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(120)")
+    script = ("import subprocess, sys, time; "
+              f"a = subprocess.Popen([sys.executable, '-c', {stubborn!r}], stdout=subprocess.DEVNULL, "
+              "stderr=subprocess.DEVNULL); "
+              f"b = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)']); "
+              f"open({str(markers[0])!r}, 'w').write(str(a.pid)); open({str(markers[1])!r}, 'w').write(str(b.pid)); "
+              "time.sleep(120)")
+    output, code = rc._run_group([sys.executable, "-c", script], dict(os.environ), timeout=3, cwd=tmp_path)
+    assert code is None and "(its process group stopped)" in output
+    import subprocess
+    for marker in markers:                              # gone when the handler returns, not later
+        pid = int(marker.read_text())
+        state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+        assert state in ("",) or state.startswith("Z"), f"process {pid} outlived the step's stop ({state})"
+
+
+def test_a_step_starts_from_the_lowest_priority(monkeypatch) -> None:
+    """AL4-17 (1.0.2): at niceness 19 the step's os.nice(10) had raised PermissionError and it did not start."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("release_checks", ROOT / "scripts" / "release_checks.py")
+    rc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rc)
+    asked = []
+
+    def nice(n):
+        asked.append(n)
+        if n:
+            raise PermissionError("not permitted")
+        return 19
+    monkeypatch.setattr(rc.os, "nice", nice)
+    rc._lower_priority()                                 # never raises
+    assert asked == [0, 0]                               # at 19: lowered by nothing

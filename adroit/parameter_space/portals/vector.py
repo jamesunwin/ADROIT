@@ -219,6 +219,11 @@ class InelasticDarkPhoton(DarkPhoton):
                                         "g_l": "Δ = δ/m_χ₁"}
     SELF_CONJUGATE: ClassVar[bool] = True
 
+    def mass_splitting_kev(self, p: Point) -> float:
+        """δ = m_χ₂ − m_χ₁ = Δ m_χ₁, in keV: what its scattering χ₁N → χ₂N must supply (SM-01: Explain a signal's
+        physical fit had predicted the elastic dark photon's recoils)."""
+        return p.g_l * p.m_chi * 1e6
+
     def domain(self, p: Point) -> str:
         """Not computed below m_A′ = 2m_χ₁(1 + Δ) (on-shell A′ and A′A′); otherwise the dark photon's light-mass
         limits."""

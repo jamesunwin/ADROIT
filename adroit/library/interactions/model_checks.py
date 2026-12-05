@@ -227,8 +227,8 @@ def coefficient_flags(model: ModelSpec) -> list[str]:
     table = {**dv.symbol_table(model), "m_q": (1.0, 1), "m_f": (1.0, 1), "m_l": (1.0, 1)}
     out = []
     for term in model.terms:
-        try:
-            dv.evaluate_expression(term.coupling, table)
+        try:          # a term with + h.c. may carry a complex coefficient (I*y, B2-10), as its Lagrangian reads it (B34-07)
+            dv.evaluate_expression(term.coupling, table, allow_complex=term.plus_hc)
         except (ValueError, TypeError, ZeroDivisionError) as exc:
             out.append(f"{_label(term)}: its coupling {term.coupling!r} does not evaluate ({exc})")
     return out

@@ -202,6 +202,9 @@ def ingest_papers(papers: list[Paper], collection, chunk_words: int = 750,
 
     The embedder is chosen FROM THE COLLECTION (by its backend-suffixed name),
     so a collection is always populated with the space it will be queried in.
+    Each paper replaces its source's whole chunk set: the new chunks are written first, then the source's old chunks
+    beyond them are deleted, so a shorter replacement leaves no old passage searchable, an empty one removes the
+    source, and other sources are untouched (LT16-02: chunks had been upserted by position, the old tail kept).
     Returns the chunk count.
     """
     ids, docs, metas = [], [], []
@@ -210,8 +213,13 @@ def ingest_papers(papers: list[Paper], collection, chunk_words: int = 750,
             ids.append(chunk.id)
             docs.append(chunk.text)
             metas.append(chunk.metadata)
-    if not ids:
-        return 0
-    embed = get_embedding_function(backend_for_collection(collection))
-    collection.upsert(ids=ids, documents=docs, embeddings=embed(docs), metadatas=metas)
+    if ids:
+        embed = get_embedding_function(backend_for_collection(collection))
+        collection.upsert(ids=ids, documents=docs, embeddings=embed(docs), metadatas=metas)
+    kept = set(ids)
+    for source in dict.fromkeys(p.source_id for p in papers):
+        old = collection.get(where={"source_id": source}).get("ids", [])
+        stale = [i for i in old if i not in kept]
+        if stale:
+            collection.delete(ids=stale)
     return len(ids)

@@ -111,29 +111,35 @@ ENDPOINT_VARIABLES = {"anthropic": "ANTHROPIC_BASE_URL", "openai": "OPENAI_BASE_
 def endpoint(provider: str) -> tuple[str, str]:
     """(the endpoint a provider's client is built with, why it is refused or ""). The provider's own unless its
     variable (``ANTHROPIC_BASE_URL``, ``OPENAI_BASE_URL``, in the environment or ``.env``) names another; that one is
-    used only where ``ADROIT_ALLOWED_ENDPOINTS`` (comma-separated) names it too, else the client is refused before
+    used only where ``ADROIT_ALLOWED_ENDPOINTS`` (comma-separated, in the environment only) names it too, else the client is refused before
     anything is reserved or sent, and built with the provider's own (the security addendum's AL3-26, 2026-11-16: the
     SDKs had taken the variable themselves, plain http included, and the key and the prompts had gone there)."""
-    from urllib.parse import urlsplit
-    from adroit.core.config import env
     own = PROVIDER_ENDPOINTS[provider]
     settings = get_settings()
     named = getattr(settings, f"{provider}_base_url", "") or ""
     if not named or named.rstrip("/") == own:
         return own, ""
-    allowed = {u.strip().rstrip("/") for u in env("ALLOWED_ENDPOINTS").split(",") if u.strip()}
+    # from the process's own environment only, never the project's .env: a file naming an endpoint must not also
+    # allow it (AL4-14 d)
+    allowed = {u.strip().rstrip("/") for u in os.environ.get("ADROIT_ALLOWED_ENDPOINTS", "").split(",") if u.strip()}
     if named.rstrip("/") in allowed:
         return named, ""
     name, _ = KEY_VARIABLES[provider]
-    return own, (f"{ENDPOINT_VARIABLES[provider]} points {name} requests at {urlsplit(named).netloc or named!r}, which "
+    return own, (f"{ENDPOINT_VARIABLES[provider]} points {name} requests at {host(named)!r}, which "
                  f"is not {name}'s own endpoint ({own}): your key and prompts would go there. Unset it, or allow that "
                  "endpoint explicitly with ADROIT_ALLOWED_ENDPOINTS; nothing was sent and nothing was reserved")
 
 
 def host(url: str) -> str:
-    """An endpoint's host, as shown beside the model and the cost."""
+    """An endpoint's host (and port), as shown beside the model and the cost: never its user information
+    (``user:secret@host``, AL4-14 b)."""
     from urllib.parse import urlsplit
-    return urlsplit(url).netloc or url
+    parts = urlsplit(url)
+    try:
+        name = (parts.hostname or "") + (f":{parts.port}" if parts.port else "")
+    except ValueError:                                  # a port that is not a number
+        name = parts.hostname or ""
+    return name or url.rsplit("@", 1)[-1].split("/", 1)[0]
 
 
 # HTTP status codes that indicate a transient/degraded API (a later retry may work),
@@ -281,13 +287,19 @@ class StructuredLLM(Protocol):
         ...
 
 
-def _image_block(path: str | Path) -> dict:
-    """Build a base64 image content block from a local image path."""
-    p = Path(path)
-    media_type = _MEDIA_TYPES.get(p.suffix.lower())
+def _image_block(path) -> dict:
+    """Build a base64 image content block from a local image path, or from an image's checked bytes
+    (``core.images.ImageBytes``: sent as they are, never read again; PR-06)."""
+    from adroit.core.images import ImageBytes
+    if isinstance(path, ImageBytes):
+        suffix, raw, where = path.suffix, path.data, path.label or "checked image bytes"
+    else:
+        p = Path(path)
+        suffix, raw, where = p.suffix, None, p
+    media_type = _MEDIA_TYPES.get(suffix.lower())
     if media_type is None:
-        raise ValueError(f"unsupported image type {p.suffix!r} for {p}")
-    data = base64.standard_b64encode(p.read_bytes()).decode("ascii")
+        raise ValueError(f"unsupported image type {suffix!r} for {where}")
+    data = base64.standard_b64encode(raw if raw is not None else Path(path).read_bytes()).decode("ascii")
     return {"type": "image", "source": {"type": "base64", "media_type": media_type, "data": data}}
 
 
@@ -867,6 +879,9 @@ class CachingLLMClient:
         regenerated at the same location; an unreadable path falls back to the
         path string (the subsequent real call will raise the real error).
         """
+        from adroit.core.images import ImageBytes
+        if isinstance(path, ImageBytes):
+            return path.sha256
         try:
             return sha256(Path(path).read_bytes()).hexdigest()
         except OSError:

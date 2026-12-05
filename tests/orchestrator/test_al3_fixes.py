@@ -630,11 +630,13 @@ def test_a_zero_sigma_report_names_no_toys_when_rendered() -> None:
                                n_classes=0, max_local_z=0.0, global_p_toys=1.0, global_p_closed_form=None,
                                global_z=0.0, global_method="rule that a largest local significance of 0σ is reached by "
                                "every outcome", combinations=[], tournament=tournament, separations=[])
-    first = next(line for line in signal.report(zero).splitlines() if "global significance" in line)
+    detailed = lambda text: next(line for line in text.splitlines()          # noqa: E731 - the detailed sentence,
+                                 if "global significance" in line and not line.startswith("- "))   # not "In brief"
+    first = detailed(signal.report(zero))
     assert "p = 1.00e+00" in first and "toys:" not in first
     drawn = zero.model_copy(update={"max_local_z": 2.0, "global_p_toys": 0.01, "global_toys": 1000,
                                     "global_method": "1,000 background-only toys"})
-    assert "toys: 1.00e-02" in next(line for line in signal.report(drawn).splitlines() if "global significance" in line)
+    assert "toys: 1.00e-02" in detailed(signal.report(drawn))
 
 
 def test_the_classic_workbench_starts_a_run_from_its_own_page(tmp_path, monkeypatch) -> None:
@@ -704,7 +706,8 @@ def test_the_export_counts_the_machines_paths_it_carries(tmp_path) -> None:
         "inputs": [{"location": inside}, {"location": f"{home}/agentic-dm-tools/smodels"}],
         "page": "/files/plot.png"}).encode(), "studies/n0/report.md": f"{home}/elsewhere".encode()}
     note = archive.local_paths(files)
-    assert note.startswith("this bundle carries 3 absolute paths") and f"under its home directory ({home})" in note
+    # the report's own path counted too (AL4-16, 1.0.2: Markdown members had not been read)
+    assert note.startswith("this bundle carries 4 absolute paths") and f"under its home directory ({home})" in note
     assert archive.local_paths({"a.json": b'{"page": "/files/plot.png", "n": 1}'}) == ""
 
 
@@ -744,3 +747,14 @@ def test_the_replay_restores_the_exact_limits_setting(monkeypatch, exact, likeli
     monkeypatch.setattr(replay.EvidenceEnvelope, "model_validate_json", classmethod(lambda cls, b: captured))
     replay.replay_bundle(Path("bundle.zip"), node_id="n0", index=0)
     assert seen == (["1"] if expected else [None])
+
+
+def test_a_narrow_pole_far_below_the_threshold_is_not_called_unresolved() -> None:
+    """AL4-09 (1.0.2): the same narrow Z′ (Γ/M ≈ 10⁻¹³ at 1.5 GeV) with 10 GeV dark matter lies far below the pair's
+    threshold, which the thermal average never reaches; it had been refused as "narrower than the tables resolve"."""
+    from adroit.parameter_space.portals import generic
+    entry = library.entry("lmu_minus_ltau")
+    engine = _with_couplings(entry, {"g_chi": 1e-3 * entry.point.g_chi, "g_mt": 1e-3 * entry.point.g_q})
+    assert "narrower than the generic" not in generic._unresolved_pole(*engine.at(Point(m_chi=10.0, m_med=1.5)))
+    assert "narrower than the generic" not in engine.domain(Point(m_chi=10.0, m_med=1.5))
+    assert "narrower than the generic" in engine.domain(Point(m_chi=0.5, m_med=1.5))     # reached: still refused

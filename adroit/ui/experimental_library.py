@@ -1,7 +1,7 @@
 """Private experimental uploads and dated source/dossier views; no activation."""
 from pathlib import Path
 import base64
-from urllib.parse import urlencode
+from urllib.parse import urlencode, quote
 
 from nicegui import ui
 
@@ -59,7 +59,7 @@ def _upload_form(root: Path,catalog: ExperimentalCatalog) -> None:
             for asset in uploads:
                 cmd+=['--source-name',asset.name]
             job=engine.launch(cmd,folder,'Ingest experimental sources',confirmed_budget=0)
-            submission.go('/live?path='+rel(root,job.folder))
+            submission.go('/live?path='+quote(rel(root,job.folder),safe='/'))
         except (ValueError,OSError) as error:
             ui.notify(str(error))
     ui.button('Ingest sources ($0)',on_click=submission.once(begin)).props('color=primary')

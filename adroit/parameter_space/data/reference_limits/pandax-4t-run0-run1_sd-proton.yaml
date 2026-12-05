@@ -1,10 +1,10 @@
 module: PandaX-4T Run0+Run1
 kind: SD-proton
 confidence_level: 0.95
-computed: '2026-11-13'
+computed: '2026-12-03'
 generated_by: scripts/tabulate_reference_limits.py
-code_commit: a11799c
-fingerprint: 3b7ed32087e7656a390a07b343fd3c5f842363cf16537bade8e4403887c47ee2
+code_commit: f0caff0f
+fingerprint: 0fc52e3106f3fd09562f208191d50842c3925932665c2c04c75bf9b0e1fdbacf
 method: the module's reference_limits (its own procedure and conventions) at CL 0.95
   at every mass; a cubic spline in (log m, log sigma) between them; one run for the
   grid and one for its midpoints

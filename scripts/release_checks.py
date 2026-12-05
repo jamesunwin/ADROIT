@@ -186,13 +186,74 @@ def verdict(step: Step, returncode: int | None, summary: str, output: str) -> st
     return "FAIL"
 
 
+def _lower_priority() -> None:
+    """In the child: its priority lowered by up to 10, as far as it goes (AL4-17: a runner already at niceness 19 had
+    raised PermissionError, and its step did not start)."""
+    try:
+        os.nice(max(0, min(10, 19 - os.nice(0))))
+    except OSError:
+        pass
+
+
+STOP_GRACE_S = 10
+
+
+def _run_group(command: list[str], env: dict, timeout: float, cwd: Path = ROOT) -> tuple[str, int | None]:
+    """(its output, its return code, None where its budget ran out) of a command run in its own process group, at
+    low priority; on the budget the whole group is stopped, SIGTERM then SIGKILL after ``STOP_GRACE_S`` (RC-01: the
+    browser layer's Chrome and workbench had outlived their step's budget)."""
+    import signal
+    process = subprocess.Popen(command, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                               start_new_session=True, preexec_fn=_lower_priority)
+    try:
+        out, err = process.communicate(timeout=timeout)
+        return out + err, process.returncode
+    except subprocess.TimeoutExpired:
+        # the whole group signalled and watched until no member is left, apart from the parent's exit and its pipes
+        # (B34-08: a child ignoring SIGTERM, its output elsewhere, had outlived a parent that exited at once, and the
+        # step was said stopped)
+        group = process.pid
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.killpg(group, sig)
+            except ProcessLookupError:
+                break
+            except PermissionError:
+                continue
+            deadline = time.monotonic() + STOP_GRACE_S
+            while _group_alive(group, process) and time.monotonic() < deadline:
+                time.sleep(0.05)
+            if not _group_alive(group, process):
+                break
+        try:
+            out, err = process.communicate(timeout=STOP_GRACE_S)
+        except subprocess.TimeoutExpired:
+            out, err = "", ""
+        stopped = not _group_alive(group, process)
+        said = "its process group stopped" if stopped else f"its process group {group} could not be stopped"
+        return f"{out or ''}{err or ''}\ntimed out after {timeout} s ({said})", None
+
+
+def _group_alive(group: int, process) -> bool:
+    """Whether any member of the process group ``group`` is left; the parent (``process``) reaped first, so that a
+    parent that has exited does not count."""
+    process.poll()
+    try:
+        os.killpg(group, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
 def unavailable(step: Step, env: dict) -> str:
     """Why an optional step's backend is unavailable offline, from its preflight ("" when it is available)."""
     if not step.preflight:
         return ""
     try:
         done = subprocess.run(step.preflight, cwd=ROOT, env=env, capture_output=True, text=True,
-                              timeout=PREFLIGHT_TIMEOUT_S, preexec_fn=lambda: os.nice(10))
+                              timeout=PREFLIGHT_TIMEOUT_S, preexec_fn=_lower_priority)
     except (subprocess.TimeoutExpired, FileNotFoundError) as error:
         return f"preflight did not run: {error}"
     if done.returncode == 0:
@@ -217,11 +278,7 @@ def run_step(step: Step, log_root: Path) -> StepResult:
         if step.empty_tools:
             env["ADROIT_TOOLS_DIR"] = empty
         try:
-            process = subprocess.run(step.command, cwd=ROOT, env=env, capture_output=True, text=True,
-                                     timeout=step.timeout_s, preexec_fn=lambda: os.nice(10))
-            output, code = process.stdout + process.stderr, process.returncode
-        except subprocess.TimeoutExpired as error:
-            output, code = f"{error.stdout or ''}{error.stderr or ''}\ntimed out after {step.timeout_s} s", None
+            output, code = _run_group(step.command, env, step.timeout_s)
         except FileNotFoundError as error:
             output, code = f"FileNotFoundError: {error}", None
     log.write_text(output)

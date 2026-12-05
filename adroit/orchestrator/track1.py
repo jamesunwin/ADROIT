@@ -66,6 +66,8 @@ class Track1Request(StrictModel):
     fixed: Point | None = None
     approved_model_sha256: str = Field(default="",pattern=r"^(?:[a-f0-9]{64})?$")
     reviewed_scan_sha256: str = Field(default="",pattern=r"^(?:[a-f0-9]{64})?$")
+    # the generic route's m_med coordinate, as chosen (OT-01: ``GenericModel.tie_candidates``); "" its default
+    tie: str = Field(default="", exclude_if=lambda v: not v)
     catalog_reference: str = ''
     private_limits: list[str] = Field(default_factory=list)
     experimental_profile: str = ''
@@ -211,7 +213,7 @@ def rebuilt_class(request: Track1Request) -> ModelClass:
         except KeyError:
             raise ValueError(f"no portal {request.portal!r} in the installed library") from None
     try:
-        return classify(request.spec)[0]
+        return classify(request.spec, tie=request.tie)[0]     # its generic coordinate as chosen (B34-05)
     except Unsupported as error:
         raise ValueError(f"the installed code cannot map the typed model: {error}") from None
 
@@ -363,7 +365,7 @@ def _run(request: Track1Request, folder: Path, fetch, checkpoint: Checkpoint) ->
     cls, fixed, notes = request.model_class, request.fixed, []
     if cls is None or fixed is None:
         try:
-            found, point, notes = classify(request.spec)
+            found, point, notes = classify(request.spec, tie=request.tie)
         except Unsupported as error:
             return result.model_copy(update={"unsupported": str(error)})
         cls, fixed = cls or found, fixed or point
@@ -422,13 +424,27 @@ LEVELS = {"pending": "THERMAL CALCULATION PENDING", "viable": "VIABLE", "viable_
 
 
 FOUND_EXCLUDED = "EVERY THERMAL SOLUTION FOUND IS EXCLUDED (COVERAGE INCOMPLETE)"
+FOUND_EXCLUDED_PENDING = "EVERY NOMINAL THERMAL SOLUTION FOUND IS EXCLUDED (PENDING)"
 
 
 def level_label(v: Verdict) -> str:
     """A verdict's level in the report's words; a pending one whose every thermal solution found is excluded says so
-    (``verdict.all_found_excluded``: the owner, 2026-11-23)."""
-    from adroit.parameter_space.verdict import all_found_excluded
-    return FOUND_EXCLUDED if all_found_excluded(v.crossings, v.level) else LEVELS[v.level]
+    (``verdict.all_found_excluded``: the owner, 2026-11-23), naming coverage only where coverage is what is open
+    (R8-02: one pending on robustness had read "coverage incomplete")."""
+    from adroit.parameter_space.verdict import all_found_excluded, robustness_open
+    if all_found_excluded(v.crossings, v.level, v.unresolved):
+        return FOUND_EXCLUDED
+    if v.level == "pending" and v.crossings and robustness_open(v.unresolved) and all(
+            c.status == "excluded" for c in v.crossings):
+        return FOUND_EXCLUDED_PENDING
+    # pending only for its halo, with a thermal solution allowed at the reference halo: that reading first (OT-09)
+    from adroit.parameter_space.certification import central_allowance, central_exclusion
+    allowed = {w for c in v.crossings if (w := central_allowance(c))}
+    if v.level == "pending" and allowed and all(c.status == "excluded" or central_allowance(c) or central_exclusion(c)
+                                                for c in v.crossings):
+        return "VIABLE AT THE CENTRAL SHM (" + "; ".join(sorted(w[len("allowed ("):-1] for w in allowed)).upper() + \
+            "; NOT ROBUST ACROSS THE HALO REGION)"
+    return LEVELS[v.level]
 
 
 def _contour_table(v: Verdict, x: str, y: str) -> list[str]:
@@ -445,6 +461,16 @@ def _contour_table(v: Verdict, x: str, y: str) -> list[str]:
     notes = sorted({f for c in v.crossings for f in c.flags})
     if notes:
         lines += [""] + [f"⚠ {n}." for n in notes]
+    from adroit.parameter_space.verdict import verdict_warnings
+    marked = [(c, verdict_warnings(c)) for c in v.crossings]
+    marked = [(c, w) for c, w in marked if w]
+    # OT-16: the warnings that could change a verdict, each with why; the plane marks only these points
+    lines += ["", "Warnings that could change a verdict (marked on the plane): " + ("none; every other warning above "
+              "is an approximation that cannot change its point's verdict." if not marked else "")]
+    for c, found in marked[:40]:
+        for flag, why in found:
+            lines.append(f"- {x} = {getattr(c.point, x):.4g}, {y} = {getattr(c.point, y):.4g}: {flag.split(';')[0]} — "
+                         f"{why}.")
     roots = summary_lines(v.table_roots, "roots only a table has, which an excluded conclusion also rests on"
                           if v.level == "excluded" else "roots only a table has")
     return lines + [""] + summary_lines(v.crossings) + roots
@@ -657,6 +683,8 @@ def report(result: Track1Result) -> str:
     v, s = result.verdict, result.scan
     x, y = s.request.x.parameter, s.request.y.parameter
     lines += _scan_summary(result)
+    from adroit.orchestrator.plain_summary import track1 as in_brief
+    lines += in_brief(result)                       # plain words first (OB-09); the detailed text below is unchanged
     from adroit.evidence.halo import identity_note
     lines += [propagation_line(s.request.propagation), "", halo_line(s.request.halo) + identity_note("track1", result),
               ""]
@@ -680,7 +708,9 @@ def report(result: Track1Result) -> str:
     lines += [f"- {n}" for n in result.notes] + [""]
     lines += _native_section(s)
     lines += _literature_section(result)
-    return "\n".join(lines) + "\n\n" + checklist_section(result)
+    from adroit.orchestrator.plain_summary import terms
+    text = "\n".join(lines) + "\n\n" + checklist_section(result)
+    return text + "\n".join(terms(text)) + ("\n" if terms(text) else "")
 
 
 def checklist_section(result: Track1Result) -> str:

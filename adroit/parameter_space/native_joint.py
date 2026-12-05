@@ -155,8 +155,9 @@ def observed_data(module: HistoricalSearch) -> EventData:
 
 def _null_prediction(cls: Any, p: Point, null: Deap3600 | Pico60, spin: float) -> ExpectedSignal:
     conv = null.conventions()
+    from adroit.parameter_space.physical_fit import splitting_kev
     return null.expected_signal(
-        DarkMatterParticle(mass_gev=p.m_chi, spin=spin),
+        DarkMatterParticle(mass_gev=p.m_chi, mass_splitting_kev=splitting_kev(cls, p), spin=spin),    # SM-01
         cls.interaction(p),
         conv.halo,
         conv.nuclear_model,

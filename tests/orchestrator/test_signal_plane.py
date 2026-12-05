@@ -100,7 +100,7 @@ def _certificate(status: str) -> Certificate:
                                Check(name="eos_band", state="not_applicable")])
 
 
-def _t1(halo_label: str):
+def _t1(halo_label: str, couplings=(0.37, 2.2)):
     """A 3 × 3 plane in (g_chi, m_chi) with two allowed contour roots at 10 GeV: g = 0.37, whose physical prediction
     makes the three events (2ΔlnL ≈ +9), and g = 2.2, which predicts some 77."""
     xs, ys = [0.01, 0.37, 2.2], [5.0, 10.0, 20.0]
@@ -114,7 +114,7 @@ def _t1(halo_label: str):
                         nominal_status="viable", certificate=_certificate("viable"),
                         evaluation=PointResult(point=p, omega_h2=0.12, dd_kind="none", dd_sigma_cm2=0.0, dd_limit_cm2=None,
                                                excluded={"gamma rays (Fermi-LAT dwarfs)": False}))
-    roots = [root(g) for g in (0.37, 2.2)]
+    roots = [root(g) for g in couplings]
     request = SimpleNamespace(x=SimpleNamespace(parameter="g_chi", log=True), y=SimpleNamespace(parameter="m_chi",
                               log=True), model_class=Spin1Class())
     scan = SimpleNamespace(points=rows, xs=xs, ys=ys, request=request)
@@ -123,7 +123,11 @@ def _t1(halo_label: str):
 
 
 def _request(halo, relic_fraction=1.0):
-    return SimpleNamespace(experiment=CDMS, halo=halo, spec=SimpleNamespace(name="toy", relic_fraction=relic_fraction))
+    """The study's request as the plane reads it; its bounded fit at each crossing's mass (OT-17's joint criterion)
+    over the perturbative branch, with the default settings."""
+    from adroit.parameter_space.physical_fit import FitSettings
+    return SimpleNamespace(experiment=CDMS, halo=halo, physical_fit_settings=FitSettings(),
+                           spec=SimpleNamespace(name="toy", relic_fraction=relic_fraction, physical_fit=None))
 
 
 @pytest.mark.parametrize("halo, label, row", [
@@ -140,6 +144,7 @@ def test_a_known_thermal_intersection_is_recovered_with_its_halo_assignment(cdms
     halo = halo_choice.fixed() if halo == "benchmark" else halo
     plane = idea.signal_plane(_request(halo), Spin1Class(), module, 0.5, _t1(label))
     assert [a.signal.state for a in plane.crossings] == ["meets", "fails"]
+    assert [a.signal.interval for a in plane.crossings] == ["inside", "outside"]        # OT-17: the bounded fit
     assert plane.joint == [row, "does_not_explain"]
     level, text = idea._with_plane("undetermined", "the band's fits are unresolved", plane)
     assert level == ("viable" if row == "explains_one_halo" else "viable_pending")
@@ -274,3 +279,44 @@ def test_a_saved_planes_common_halo_is_established_again_from_its_points(cdms, c
     assert now.joint[0] == ("explains_one_halo" if same else "unresolved_halo") and (changed == [] if same else 0 in changed)
     text = "\n".join(idea.signal_plane_section(result))
     assert ("at the same single halo" in text) is same
+
+
+
+def test_a_thermal_point_meeting_the_weak_criterion_outside_the_68_interval_is_not_an_explanation(cdms) -> None:
+    """OT-17 (the owner, 2026-11-28: the 68% interval at the point's mass): at 10 GeV the bounded physical fit's 68%
+    interval is g ≈ 0.30–0.56 (best 0.43, 2ΔlnL ≈ 9.2); a thermal root at g = 0.7 improves on the background by
+    2ΔlnL ≈ 5.3, which meets the weak criterion, but lies outside the interval: it does not explain the signal, is not
+    thereby excluded, and does not make the headline viable. The root at 0.37 inside it does."""
+    module, _ = cdms
+    plane = idea.signal_plane(_request("published"), Spin1Class(), module, 0.5, _t1("", couplings=(0.7, 0.37)))
+    weak, inside = plane.crossings
+    assert weak.signal.state == "meets" and weak.signal.improvement == pytest.approx(5.34, abs=0.05)
+    assert weak.signal.interval == "outside" and len(weak.signal.interval_regions) == 1
+    low, high = weak.signal.interval_regions[0]
+    assert low == pytest.approx(0.301, abs=0.01) and high == pytest.approx(0.562, abs=0.01)
+    assert inside.signal.interval == "inside"
+    assert plane.joint == ["outside_interval", "explains_one_halo"] and plane.joint_criterion == A.JOINT_CRITERION
+    assert weak.experimental.state == "not_excluded"                       # failing it is not an exclusion
+    alone = idea.signal_plane(_request("published"), Spin1Class(), module, 0.5, _t1("", couplings=(0.7,)))
+    assert alone.joint == ["outside_interval"]
+    assert idea._with_plane("undetermined", "x", alone)[0] == "undetermined"
+    assert "1 of 1 thermal crossing meets the signal criterion" in alone.summary() and \
+        "0 of 1 lie inside the fit's 68% interval at their mass" in alone.summary()
+
+
+def test_a_plane_saved_before_the_joint_criterion_is_not_read_as_an_explanation(cdms) -> None:
+    """OT-17: a plane saved before 1.0.2 holds no interval for its crossings; read today, a crossing that met the weak
+    criterion is not a joint explanation (its interval was not assessed), the change is said, and the result's bytes
+    are not changed."""
+    module, _ = cdms
+    t1 = _t1("")
+    plane = idea.signal_plane(_request("published"), Spin1Class(), module, 0.5, t1, interval=False)
+    assert [a.signal.interval for a in plane.crossings] == [None, None] and not plane.joint_criterion
+    # the rows as a study before 1.0.2 saved them, from 2ΔlnL ≥ 1 alone
+    saved = plane.model_copy(update={"joint": ["explains_one_halo", "does_not_explain"]}, deep=True)
+    plane = saved.model_copy(deep=True)
+    result = SimpleNamespace(signal_plane=saved, track1=t1, band=[], request=SimpleNamespace(experiment=CDMS))
+    now, changed = idea.current_plane(result)
+    assert now.joint == ["unresolved_signal", "does_not_explain"] and changed == [0]
+    assert "a study from before 1.0.2" in A.joint(now.crossings[0], True)[1]
+    assert saved == plane

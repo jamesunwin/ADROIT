@@ -37,6 +37,12 @@ from adroit.core.state import StrictModel
 CRITERION = ("the model's physical prediction at the point improves the likelihood over the background alone by "
              "2ΔlnL ≥ 1 (√q0 ≥ 1); not a discovery threshold, nor an absolute goodness of fit")
 THRESHOLD = 1.0                       # on 2ΔlnL: the study's anomaly-fit criterion (single_idea._fit_state)
+# OT-17 (the owner, 2026-11-28): the joint reading requires more than CRITERION, which with one event is met widely (31
+# of the axial example's 34 thermal solutions): a thermal solution explains the signal only if its coupling lies inside
+# the 68% likelihood interval of the study's own bounded physical fit at its mass
+JOINT_CRITERION = ("the thermal point's coupling lies inside the 68% likelihood interval of the study's own bounded "
+                   "physical fit at its mass (a fixed-mass, one-parameter interval, not a joint mass–coupling region), "
+                   "and its physical prediction meets the signal criterion")
 
 
 class SignalAssessment(StrictModel):
@@ -54,6 +60,23 @@ class SignalAssessment(StrictModel):
     reason: str = ""
     criterion: str = CRITERION
     inputs: dict[str, str] = Field(default_factory=dict, exclude_if=lambda v: not v)
+    # at a thermal crossing (OT-17): whether its coupling lies inside the 68% interval of the study's bounded fit at
+    # its mass ("inside", "outside", "unresolved" where that fit is not resolved, "not_applicable" for a model with no
+    # fitted coupling); None where not assessed (a grid point, or a study from before 1.0.2)
+    interval: Literal["inside", "outside", "unresolved", "not_applicable"] | None = Field(
+        default=None, exclude_if=lambda v: v is None)
+    interval_regions: list[tuple[float, float]] = Field(default_factory=list, exclude_if=lambda v: not v)
+    interval_reason: str = Field(default="", exclude_if=lambda v: not v)
+
+
+def interval_at(fit, coupling: float) -> tuple[str, list[tuple[float, float]], str]:
+    """(state, the 68% regions, why) of a coupling against a bounded physical fit at its mass (OT-17): "inside" one
+    of its regions, "outside" them all, "unresolved" where the fit is not resolved or has no region."""
+    regions = [(r.low, r.high) for r in fit.regions]
+    if not fit.resolved or not regions:
+        return "unresolved", regions, fit.reason or "the bounded fit at this mass is not resolved"
+    inside = any(lo <= coupling <= hi for lo, hi in regions)
+    return ("inside" if inside else "outside"), regions, ""
 
 
 class ExperimentalAssessment(StrictModel):
@@ -253,10 +276,25 @@ def experimental_words(a: PointAssessment) -> str:
     return f"excluded at the central SHM by {by}; {tail}{note}"
 
 
+HALO_QUALIFIER = {"halo_sensitive": "halo-sensitive", "incomplete": "halo coverage incomplete"}
+
+
+def allowed_words(a: PointAssessment) -> str:
+    """A point allowed at its reference halo whose halo region qualifies it, in words that lead with that reading
+    (OT-09, the owner, 2026-11-24): "allowed (halo-sensitive)", "allowed (halo coverage incomplete)"; "" otherwise. The
+    verdict's counts, level and certificate are unchanged: such a point is still not robust."""
+    if a.experimental.state != "not_excluded" or a.regional.state not in HALO_QUALIFIER:
+        return ""
+    return f"allowed ({HALO_QUALIFIER[a.regional.state]})"
+
+
 JOINT = {
     "unresolved_signal": "the signal criterion is not assessed here",
     "does_not_explain": "the physical prediction does not meet the signal criterion: it does not explain the signal "
                         "(this is not an experimental exclusion)",
+    "outside_interval": "the coupling lies outside the fit's 68% interval at its mass, though the prediction improves "
+                        "on the background alone by 2ΔlnL ≥ 1: it does not explain the signal (this is not an "
+                        "experimental exclusion)",
     "not_thermal": "not a thermal solution: a thermal requirement fails",
     "unresolved_thermal": "a thermal requirement is not yet established",
     "excluded": "experimentally excluded at the reference halo",
@@ -281,6 +319,15 @@ def joint(a: PointAssessment, same_halo: bool) -> tuple[str, str]:
         return "unresolved_signal", JOINT["unresolved_signal"] + (f" ({s.reason})" if s is not None and s.reason else "")
     if s.state == "fails":
         return "does_not_explain", JOINT["does_not_explain"]
+    # the joint criterion (OT-17): inside the fit's 68% interval at the point's mass
+    if s.interval is None:
+        return "unresolved_signal", (JOINT["unresolved_signal"] + " (the fit's 68% interval at its mass was not "
+                                     "assessed: a study from before 1.0.2, which judged 2ΔlnL ≥ 1 alone)")
+    if s.interval == "unresolved":
+        return "unresolved_signal", JOINT["unresolved_signal"] + (
+            f" (the fit's 68% interval at its mass: {s.interval_reason or 'not resolved'})")
+    if s.interval == "outside":
+        return "outside_interval", JOINT["outside_interval"]
     if a.thermal.state == "failed":
         return "not_thermal", JOINT["not_thermal"] + f" ({'; '.join(a.thermal.reasons)})"
     if a.thermal.state in ("unknown", "not_applicable"):
@@ -327,6 +374,7 @@ class SignalPlane(StrictModel):
     same_halo: bool
     assignment: str = ""
     criterion: str = CRITERION
+    joint_criterion: str = Field(default="", exclude_if=lambda v: not v)      # OT-17; "" before 1.0.2
     null_log_l: float | None = None
     grid: list[GridSignal] = Field(default_factory=list)
     crossings: list[PointAssessment] = Field(default_factory=list)
@@ -350,6 +398,10 @@ class SignalPlane(StrictModel):
         qualified = counts.get("explains_published_halo", 0)
         text = (f"on the plane, {meets} of {n} thermal crossing{'s' if n != 1 else ''} meet{'s' if meets == 1 else ''} "
                 f"the signal criterion at {self.halo}")
+        if any(a.signal is not None and a.signal.interval is not None for a in self.crossings):
+            inside = sum(a.signal is not None and a.signal.interval == "inside" for a in self.crossings)
+            text += (f", and {inside} of {n} lie{'s' if inside == 1 else ''} inside the fit's 68% interval at "
+                     f"{'its' if inside == 1 else 'their'} mass (the joint criterion)")
         if explains:
             return text + f"; {explains} {'is a' if explains == 1 else 'are'} joint thermal explanation{'s' if explains != 1 else ''}"
         if qualified:

@@ -3,7 +3,7 @@ from __future__ import annotations
 import base64
 import json
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import urlencode, quote
 import yaml
 from nicegui import ui
 
@@ -430,10 +430,12 @@ def _run_box(r,ready: dict) -> None:
                 ui.label(title).classes('text-sm font-medium mt-1')
                 for item in items:
                     ui.label('• '+item).classes(f'text-sm {colour}')
+        # the question asked of one's own model is whether it explains a signal: Explain a signal, which runs on the
+        # Track 1 engines (OT-10: the page had offered Signal best fits, which ranks the library's interactions)
         for track,name,what,target in (
                 ('track1','Constrain this model (Track 1)','its parameter space against every constraint','/new/track1'),
-                ('track2','Signal best fits with this model (Track 2)','fit it, beside the library, to a signal',
-                 '/new/track2')):
+                ('track1','Explain a signal with this model','whether it explains a signal: its fit, its tension with '
+                 'the searches that saw nothing, and its plane','/new/single')):
             why=run_status(ready,track,r.spec,r.derivation)
             if why:
                 ui.label(f'{name}: not yet. To run it, {why}.').classes('text-gray-700')
@@ -460,7 +462,7 @@ def _launch(root,service,session,kind,text,source,parent='',candidate=0,source_n
     if kind not in ('fields','typed'):
         cmd+=['--budget',str(session.budget)]
     job=engine.launch(cmd,folder,'Interpret model',confirmed_budget=session.budget,approval=session.approval)
-    submission.go('/live?path='+rel(root,job.folder))
+    submission.go('/live?path='+quote(rel(root,job.folder),safe='/'))
 
 def _paper_pages(equation:ui.input,pages:ui.input,arxiv:ui.input,upload_state:dict)->list[int]:
     """The physical pages of a paper intake, its form checked first (before a session is made: NP17-01)."""
@@ -481,7 +483,7 @@ def _paper(root:Path,s:Session,text:ui.textarea,equation:ui.input,pages:ui.input
     if text.value:
         cmd+=['--text',text.value]
     job=engine.launch(cmd,folder,'Interpret paper equation',confirmed_budget=s.budget,approval=s.approval)
-    submission.go('/live?path='+rel(root,job.folder))
+    submission.go('/live?path='+quote(rel(root,job.folder),safe='/'))
 
 def _intake_form(root:Path,service:Intake,reference:str)->None:
     """A new intake session: the input, its source, the interpretation model and the budget gate."""
@@ -583,8 +585,14 @@ def usable_status(spec,ready:dict|None=None,derivation=None)->bool:
 
 
 def missing_values(spec)->list[tuple[str,str]]:
-    """What a model still needs a number for: ('mass', field) and ('coupling', name), in the model's order."""
-    return ([('mass',f.name) for f in spec.fields if f.role.value!='standard_model' and f.mass_gev is None]
+    """What a model still needs a number for: ('mass', field) and ('coupling', name), in the model's order, as
+    ``personal.support`` counts them: a mass a vacuum value, the scalar potential's contract or a per-generation list
+    gives is not asked for (UO-13: a Higgsed vector's and its dark Higgs's masses had been, and filling them made a
+    draft that "states its mass twice")."""
+    from adroit.library.personal import vacuum_given
+    given=vacuum_given(spec)|({spec.scalar_potential.singlet_field} if spec.scalar_potential is not None else set())
+    return ([('mass',f.name) for f in spec.fields if f.role.value!='standard_model' and f.mass_gev is None
+             and not f.masses_gev and f.name not in given]
             +[('coupling',c.name) for c in spec.couplings if c.value is None])
 
 
@@ -687,7 +695,7 @@ def _candidate_panel(root:Path,service:Intake,s:Session,session:str,d:Draft,inde
                     expected_model_hash=model_identity(spec),tex=tex.value,style_declarations=declarations)
                 from adroit.ui.pages import rel
                 job=discover(root,r.reference,r.spec.name)      # after the approval, as its own job, if opted in
-                submission.go(f'/live?path={rel(root,job.folder)}' if job else
+                submission.go("/live?path=" + quote(rel(root,job.folder), safe="/") if job else
                                '/models/view?'+urlencode({'reference':r.reference}))
             except (ValueError,OSError,TypeError) as error:
                 ui.notify(str(error))

@@ -262,3 +262,29 @@ REVIEWED_RATE_CALLS = {
     ("inference/forecast.py", "target_spectrum", "differential_rate"): 1,
     ("library/interactions/degeneracy.py", "shape", "differential_rate"): 1,
 }
+
+
+@pytest.mark.needs("revised_xenon")
+def test_the_lowest_level_refuses_a_missing_published_matrix_too(elastic_copy) -> None:
+    """F1-01's residual (1.0.2): ``nuclear.responses`` itself had fallen back to the shell model for an isotope whose
+    published matrix is missing, so a direct library call with haxton_2022 had to call ``prescription.require`` first.
+    It refuses now; an isotope with none published still takes the shell model, and an installed one its matrix."""
+    import numpy as np
+    from adroit.physics import nuclear, targets
+    xenon = {i.mass_number: i for i in targets.target("Xe").isotopes}
+    q = np.array([0.01, 0.05])
+    installed = nuclear.responses(xenon[131], q, NuclearModel.haxton_2022)
+    assert np.all(np.isfinite(installed))
+    (elastic_copy / "Xe129_GCN5082.txt").unlink()
+    with pytest.raises(haxton.ResponsesUnavailable, match="density matrix for Xe129"):
+        nuclear.responses(xenon[129], q, NuclearModel.haxton_2022)
+    shell = nuclear.responses(xenon[124], q, NuclearModel.haxton_2022)
+    assert np.allclose(shell, nuclear.responses(xenon[124], q, NuclearModel.shell_model))
+
+
+def test_without_the_runtime_a_published_isotope_is_refused_at_the_lowest_level(runtime_hidden) -> None:
+    import numpy as np
+    from adroit.physics import nuclear, targets
+    xe131 = next(i for i in targets.target("Xe").isotopes if i.mass_number == 131)
+    with pytest.raises(haxton.ResponsesUnavailable):
+        nuclear.responses(xe131, np.array([0.01]), NuclearModel.haxton_2022)

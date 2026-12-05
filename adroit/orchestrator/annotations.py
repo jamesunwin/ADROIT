@@ -86,18 +86,55 @@ def _raw(root: Path) -> dict:
     return raw
 
 
+def set_favourite(root: Path, folder: Path, favourite: bool) -> Annotation:
+    """Mark or unmark one study as a favourite, its other annotations kept as they are when it is written (OB-13: the
+    star on its row and its page; the auditor's OS-04: read before the lock, a note saved meanwhile had been overwritten)."""
+    return _update(root, folder, lambda current: (current or Annotation()).model_copy(
+        update={'favourite': bool(favourite)}))
+
+
+def toggle_favourite(root: Path, folder: Path) -> Annotation:
+    """Unmark a favourite, or mark one, as it is in the file when pressed (the auditor's OS-08: a star toggled from what its
+    page had shown re-marked a study whose favourite had been saved from the panel meanwhile)."""
+    return _update(root, folder, lambda current: (current or Annotation()).model_copy(
+        update={'favourite': not (current is not None and current.favourite)}))
+
+
+def merge(root: Path, folder: Path, opened: Annotation, edited: Annotation) -> Annotation:
+    """The annotation panel's Save: each field changed from ``opened`` (as the panel showed it) to ``edited``, every
+    other as it is in the file then (the auditor's OS-08: the panel had written back a favourite another view had changed)."""
+    fields = [f for f in Annotation.model_fields if f != 'edited_at']
+
+    def change(current: Annotation | None) -> Annotation:
+        base = current or Annotation()
+        return base.model_copy(update={f: getattr(edited, f) for f in fields
+                                       if getattr(edited, f) != getattr(opened, f)})
+    return _update(root, folder, change)
+
+
 def save(root: Path, folder: Path, annotation: Annotation) -> Annotation:
     """Write one study's annotation (tags trimmed and de-duplicated); an empty one is removed."""
-    tags = list(dict.fromkeys(t.strip() for t in annotation.tags if t.strip()))
-    annotation = annotation.model_copy(update={'tags': tags, 'label': annotation.label.strip(),
-                                               'project': ' / '.join(p.strip() for p in annotation.project.split('/')
-                                                                      if p.strip()),
-                                               'edited_at': utc_now()})
+    return _update(root, folder, lambda current: annotation)
+
+
+def _update(root: Path, folder: Path, change) -> Annotation:
+    """One study's annotation written as ``change`` makes it of the one in the file (None where there is none, or it is
+    not an annotation), read and written under the one lock (``save``, ``set_favourite``)."""
     folder_key = key(root, folder)
     (Path(root) / FILE).parent.mkdir(parents=True, exist_ok=True)
     from adroit.core.durable import lock, write_atomic
     with lock((Path(root) / FILE).parent / ".annotations.lock"):    # waited for, never refused (M3)
         everything = _raw(root)              # every other entry as written, a damaged one included (CA-07)
+        try:
+            current = Annotation.model_validate(everything[folder_key]) if folder_key in everything else None
+        except ValueError:
+            current = None
+        annotation = change(current)
+        tags = list(dict.fromkeys(t.strip() for t in annotation.tags if t.strip()))
+        annotation = annotation.model_copy(update={'tags': tags, 'label': annotation.label.strip(),
+                                                   'project': ' / '.join(p.strip() for p in
+                                                                         annotation.project.split('/') if p.strip()),
+                                                   'edited_at': utc_now()})
         empty = annotation.model_dump(exclude={'edited_at'}) == Annotation().model_dump(exclude={'edited_at'})
         if empty:
             everything.pop(folder_key, None)

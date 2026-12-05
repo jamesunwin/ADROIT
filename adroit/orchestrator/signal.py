@@ -148,6 +148,12 @@ class HaloRun(StrictModel):
     candidates: int
     failures: int
     resolution: Resolution | None = None      # its halo as resolved, with its data files' identities
+    # its own global significance's p as computed (R8-04): the toys' p, their number and interval, or the closed form;
+    # absent in a row saved before them, whose finite-toy bound cannot be stated
+    global_p_toys: float | None = Field(default=None, exclude_if=lambda v: v is None)
+    global_toys: int | None = Field(default=None, exclude_if=lambda v: v is None)
+    global_p_interval: list[float] | None = Field(default=None, exclude_if=lambda v: v is None)
+    global_p_closed_form: float | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class HaloScan(StrictModel):
@@ -694,7 +700,9 @@ def _halo_run(halo: FixedHalo, result: SignalResult) -> HaloRun:
     return HaloRun(family=halo.family, label=_label(halo), benchmark=halo.benchmark, max_local_z=result.max_local_z,
                    global_z=result.global_z, global_method=result.global_method, leader=leader,
                    candidates=len(result.fits), failures=len(result.candidate_failures),
-                   resolution=result.halo_resolution)
+                   resolution=result.halo_resolution, global_p_toys=result.global_p_toys,
+                   global_toys=result.global_toys, global_p_interval=result.global_p_interval,
+                   global_p_closed_form=result.global_p_closed_form)
 
 
 def _merged_ranking(halos: list[FixedHalo], results: list[SignalResult]) -> dm_tournament.TournamentResult:
@@ -811,7 +819,7 @@ def _toy_significance(module, shapes: np.ndarray, energies: np.ndarray, z_max: f
         if 0.0 < p_closed < 1.0 and several <= CLOSED_FORM_SHARE * p_closed:   # one event reaches it, and alone
             return p_toys, p_closed, look_elsewhere.p_to_z(p_closed), (
                 f"one-event closed form (expected background {expected:.2g} events), toys as a check "
-                f"({_interval_text(k, toys)})")
+                f"({_interval_text(k, toys)}){closed_form_remark(p_closed, k, toys)}")
         if 0.0 < p_closed < 1.0:                   # AL3-06: outcomes of several events not small against it
             aside = (f"; the one-event closed form (p = {p_closed:.2g}) is left aside: it counts single events only, "
                      f"and outcomes of two or more ({several:.2g}) are not small against it")
@@ -1043,7 +1051,23 @@ def report(result: SignalResult) -> str:
             'Physical eligibility filtering and new physical-domain calibration are separate milestones.','']
     lines[2:2] = [halo_line("signal", result) + ".", "", *widest_scope(result), *_searched_section(result),
                   *_halo_section(result), *_agent_section(result)]
-    return "\n".join(lines + _complementary_section(result)) + "\n"
+    from adroit.orchestrator.plain_summary import signal as in_brief, terms
+    lines[2:2] = in_brief(result)                   # plain words first (OB-09); the detailed text below is unchanged
+    text = "\n".join(lines + _complementary_section(result))
+    return text + "\n" + "".join(f"{line}\n" for line in terms(text))
+
+
+def closed_form_remark(p_closed: float, k: int, toys: int) -> str:
+    """"" where the toys' 95% interval holds the closed form; else a remark that it does not, with how far (AL4-18:
+    3.43σ by the closed form, p = 3.00 × 10⁻⁴, had been printed beside toys at 3.08–4.87 × 10⁻⁴ without one)."""
+    low, high = look_elsewhere.p_interval(k, toys)
+    if low <= p_closed <= high:
+        return ""
+    side, edge = ("below", low) if p_closed < low else ("above", high)
+    gap = abs(look_elsewhere.p_to_z(p_closed) - look_elsewhere.p_to_z(edge))
+    return (f"; the closed form lies {side} the toys' 95% interval ({low:.3g}–{high:.3g}), by {gap:.2f}σ at its edge: "
+            "it counts single-event outcomes only, the toys every outcome; the two are not in agreement at this "
+            "number of toys")
 
 
 def significance_parts(z: float, p: float, toys: int | None = None, interval: list[float] | None = None,
@@ -1055,6 +1079,18 @@ def significance_parts(z: float, p: float, toys: int | None = None, interval: li
         bound = interval[1] if interval and len(interval) == 2 else 1 / toys
         return f"≥{z:.2f}σ", f"p < {bound:.2g}: no toy of {toys:,} reached it"
     return f"{z:.2f}σ", f"p = {p:{fmt}}"
+
+
+def _halo_significance(r: HaloRun) -> str:
+    """One halo's own global significance as the report states the run's (R8-04): a closed-form p as computed, a toy p
+    through ``significance_parts`` (its finite-toy bound kept where no toy reached it); a row saved before these were
+    kept, its Z alone, said to be so."""
+    if r.global_p_closed_form is not None:
+        return f"{r.global_z:.2f}σ (p = {r.global_p_closed_form:.2e})"
+    if r.global_p_toys is not None:
+        z, p = significance_parts(r.global_z, r.global_p_toys, r.global_toys, r.global_p_interval)
+        return f"{z} ({p})"
+    return f"{r.global_z:.2f}σ (its p was not saved with this row: whether a toy reached it is not stated)"
 
 
 def _head(result) -> str:
@@ -1070,6 +1106,32 @@ def _head(result) -> str:
         toys = "; toys: " + significance_parts(result.global_z, result.global_p_toys, result.global_toys,
                                                result.global_p_interval)[1].removeprefix("p = ")
     return f"{z} by the {method} ({p}{toys})"
+
+
+def summary_rows(summary: dict) -> list[tuple[str, str]]:
+    """A bundle's saved summary as the viewer lists it, each (key, shown) (PU-04, 1.0.2). The widest search's
+    significance is stated above the rows (``scope_text``), so its row says so; with both an agent search and a halo
+    comparison, the comparison's row shows its own significance, which the line above is not."""
+    agent, halo = summary.get("agent_search"), summary.get("halo_scan")
+    widest = "agent_search" if agent else "halo_scan" if halo else ""
+    rows = []
+    for key, value in summary.items():
+        if key == widest:
+            shown = "its significance is given above"
+        elif key == "global_p_toys" and value == 0:          # PT-03: a finite-toy bound, never "p = 0"
+            shown = "0 of its toys reached the observed maximum: p is below the bound its method states, not zero"
+        elif key == "global_z" and "no toy reached" in str(summary.get("global_method", "")):
+            shown = f"≥{float(value):.2f} (a lower bound: no toy reached the observed maximum; see its method)"
+        elif key == "halo_scan" and halo:
+            labels = [r.get("label", "") for r in halo.get("runs", [])]
+            z, p = significance_parts(halo["global_z"], halo["global_p_toys"], halo.get("global_toys"),
+                                      halo.get("global_p_interval"))
+            shown = f"global significance over every candidate at every halo model compared ({', '.join(labels)}): " \
+                    f"{z} ({p})"
+        else:
+            shown = str(value)[:200]
+        rows.append((key, shown))
+    return rows
 
 
 def scope_text(agent_search: dict | None, halo_scan: dict | None) -> str:
@@ -1183,7 +1245,7 @@ def _halo_section(result: SignalResult) -> list[str]:
              + f"Largest local significance {scan.max_local_z:.2f}σ.",
              f"The rest of this report, and promotion, are of the {first} run; each halo's own run:", ""]
     lines += [f"- {r.label} ({r.benchmark}): {r.candidates} fits, largest local {r.max_local_z:.2f}σ, its own global "
-              f"{r.global_z:.2f}σ; leader {r.leader}" + (f"; {r.failures} pending" if r.failures else "")
+              f"{_halo_significance(r)}; leader {r.leader}" + (f"; {r.failures} pending" if r.failures else "")
               for r in scan.runs]
     lines += ["", "| rank | candidate [halo] | Z_signal | Z_joint | ΔAIC |", "|---|---|---|---|---|"]
     lines += [f"| {i} | {e.label} | {e.z_signal:.2f} | {e.z_joint:.2f} | {e.delta_aic:.2f} |"

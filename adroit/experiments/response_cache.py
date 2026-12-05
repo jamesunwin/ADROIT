@@ -4,8 +4,10 @@
 ``<tools>/nuclear-responses/haxton_<isotope>_<interaction>.json``, a file it keeps by its existence and writes in
 place. Cut short by an interrupted write, the file stopped every calculation that reads it until it was removed by
 hand (the audit loop's AL2-16, 2026-11-14). ``physics/`` is fingerprinted by the limit tables (``limit_tables.CODE``)
-and is changed only by the owner, so its writer is left as it is (the record names it for the owner), and the cache is
-healed here instead: at the first module loaded in a process (``registry.load_module``), a file that cannot be read
+and is changed only by the owner; at the owner's request (the external-drivers audit, 2026-11-30) its writer now writes
+whole files atomically, with the identity of the inputs they were computed from, and computes again any file of other
+inputs or not whole (``haxton.form_factors``: ED-02, ED-03). Files left cut short by the writer before that are still
+healed here: at the first module loaded in a process (``registry.load_module``), a file that cannot be read
 as JSON and was last written over a minute ago (no write in progress) is set aside, renamed
 ``<name>.unreadable-<UTC time>`` and never deleted, so the responses are computed again when next needed, and a
 warning says so (the owner's condition, 2026-11-14: self-healing, with a message). A tools folder that cannot be

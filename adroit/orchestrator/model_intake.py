@@ -514,7 +514,7 @@ class Intake:
                 asset=asset.model_copy(update={'name':Path(source_name).name})
                 sources[-1]=asset
             if kind=='image':
-                image=self.catalog.asset_path(asset)
+                image=self.catalog.asset_image(asset)     # the checked bytes themselves (PR-06)
             elif not text:
                 text=self.catalog.asset_path(asset).read_text()
         if kind=='image' and image is None:

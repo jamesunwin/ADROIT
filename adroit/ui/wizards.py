@@ -19,7 +19,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 from types import SimpleNamespace
-from urllib.parse import urlencode
+from urllib.parse import urlencode, quote
 
 import yaml
 from nicegui import app, ui
@@ -56,7 +56,7 @@ def _start(root: Path, kind: str, title: str, inputs: dict[str, str], build, bud
     except (ValueError, engine.BudgetNotConfirmed) as error:
         ui.notify(str(error))
         return
-    submission.go(f"/live?path={rel(root, job.folder)}")
+    submission.go("/live?path=" + quote(rel(root, job.folder), safe="/"))
 
 
 def batch_switch() -> None:
@@ -227,7 +227,7 @@ def _words_panel(root: Path) -> None:
 
 
 def _scan_panel(root: Path, preset: str, catalog: str, personal_limits: ui.select,
-                profile: ui.select, discovery: str = '') -> None:
+                profile: ui.select, discovery: str = '', tie: str = '', x_text: str = '', y_text: str = '') -> None:
     """A typed model to scan: its scan setup shown as soon as there is a model, then Scan. Pressing Scan accepts the
     setup shown (the owner, 2026-11-22: a separate "Review scan setup" button read as optional and blocked the scan
     when it was not pressed); the setup run is the one computed when Scan is pressed, from what the page shows, and its
@@ -239,11 +239,15 @@ def _scan_panel(root: Path, preset: str, catalog: str, personal_limits: ui.selec
              "constraint.").classes("text-gray-700")
     spec = ui.textarea(value=preset,placeholder="paste a typed model (YAML), or load one from your library above") \
         .classes("w-full font-mono").props("rows=14")
-    with ui.expansion("Advanced: axis strings").classes("w-full"):
+    with ui.expansion("Advanced: axis strings", value=bool(tie or x_text or y_text)).classes("w-full"):
         with ui.row():
-            x = hint(ui.input("x axis", value="",placeholder="the model's default"),
+            x = hint(ui.input("x axis", value=x_text,placeholder="the model's default"),
                      "parameter:low:high:log:points, e.g. m_chi:10:1000:log:24; empty for the default")
-            y = hint(ui.input("y axis", value="",placeholder="the model's default"), "as the x axis")
+            y = hint(ui.input("y axis", value=y_text,placeholder="the model's default"), "as the x axis")
+            # the generic route's m_med coordinate (OT-01): a mediator's mass, a vector massive through a vacuum value,
+            # or a positive coupling (``adroit models coordinates``); empty for the model's default
+            tied = hint(ui.input("m_med is", value=tie, placeholder="the model's default").mark("tie"),
+                        "a model on the generic route only: what its m_med axis sets")
     ratio = hint(ui.number("m_med / m_chi",value=0,min=0), "tie the mediator's mass to the dark matter's; 0: independent")
     lit = ui.checkbox("search arXiv for prior work on this model (free; contacts arxiv.org)", value=False)
     from adroit.ui.halo import halo_section
@@ -255,7 +259,7 @@ def _scan_panel(root: Path, preset: str, catalog: str, personal_limits: ui.selec
     summary=ui.column().classes('w-full')
 
     def current():
-        return (spec.value,x.value,y.value,float(ratio.value or 0))
+        return (spec.value,x.value,y.value,float(ratio.value or 0),(tied.value or '').strip())
 
     async def show(_=None) -> None:
         """The setup of the model and axes as they stand, shown (no button: the owner, 2026-11-22). Its computation and
@@ -274,7 +278,7 @@ def _scan_panel(root: Path, preset: str, catalog: str, personal_limits: ui.selec
         with summary:
             ui.label('working out the scan setup…').classes('text-sm text-gray-600').mark('scan_setup_pending')
         try:
-            model,setup,token=await run.io_bound(forms.review_scan,*inputs)
+            model,setup,token=await run.io_bound(forms.review_scan,*inputs[:4],tie=inputs[4])
         except Exception as error:                   # noqa: BLE001 - named in the card (OL-05), and logged
             if mine==shown['version']:
                 _logger.warning('the scan setup could not be worked out', exc_info=True)
@@ -292,14 +296,20 @@ def _scan_panel(root: Path, preset: str, catalog: str, personal_limits: ui.selec
         summary.clear()
         x.value,y.value=forms.axis_text(setup.x),forms.axis_text(setup.y)
         checked=current()
+        shown['setup_for']=checked                   # the setup on screen is of these inputs (SA-01)
+        canon=shown.setdefault('canonical',{})       # each worked-out input's normalised form (B2-12)
+        if len(canon)>64:
+            canon.clear()
+        canon[inputs]=checked
         with summary:
-            card=_shown_setup(model,setup,x,y,ratio,shown)
+            card=_shown_setup(model,setup,x,y,ratio,shown,refresh=lambda: ui.timer(0.3,show,once=True))
         with card:
             ui.label('checking the setup… (the first check of a model can take a minute; the page stays usable)') \
                 .classes('text-sm text-gray-600').mark('setup_check_pending')
         try:
             check=await run.io_bound(_track1_check,root,model,checked[1],checked[2],checked[3],token,
-                                     list(personal_limits.value or []),profile.value)
+                                     list(personal_limits.value or []),profile.value,
+                                     *([checked[4]] if checked[4] else []))    # a tie only where one is chosen
         except Exception as error:                   # noqa: BLE001 - named in the card (OL-05), and logged
             if mine==shown['version']:
                 _logger.warning('the setup check failed', exc_info=True)
@@ -309,8 +319,8 @@ def _scan_panel(root: Path, preset: str, catalog: str, personal_limits: ui.selec
                              'model or the axes to try again, or reload the page.').classes('text-red-700') \
                         .mark('setup_check_error')
             return
-        if mine!=shown['version']:
-            return                                   # a newer computation is running
+        if mine!=shown['version'] or check is None:
+            return                                   # a newer computation is running, or the page has closed
         if current()!=checked:
             await show()                             # changed during the check (R7-03): checked again, never left
             return                                   # "checking the setup…"
@@ -324,30 +334,61 @@ def _scan_panel(root: Path, preset: str, catalog: str, personal_limits: ui.selec
         from adroit.orchestrator.model_approval import model_identity
         # every choice as it stood when Scan was pressed (the auditor's OL-03: the halo, literature, coverage and survey pin
         # had been read after the check, so a change made during it entered the run)
-        inputs=(spec.value,x.value,y.value,float(ratio.value or 0),list(personal_limits.value or []),profile.value)
+        inputs=(*current(),list(personal_limits.value or []),profile.value)
         literature,depth,halo_choice=lit.value,coverage(),halo()
+        named = (study_name.value or "").strip()          # as pressed, with the other choices (OT-14)
         survey=discovery if pinned() else ''
         to_batch=bool(app.storage.client.get("batch"))
+
+        def others():
+            return (list(personal_limits.value or []),profile.value,lit.value,coverage(),halo(),pinned())
+        pressed,choices=current(),others()
+        if shown.get('setup_for')!=pressed:         # the setup shown brought up to date first, then run (SA-01)
+            ui.notify("updating the setup shown to the fields as they stand…")
+            # only the press's own inputs, normalised, may run (B2-12: an axis edited while the setup was brought up
+            # to date had been launched without another press, beside the press's other choices)
+            # the fields as pressed, or their normalisation, and nothing else (the setup may be worked out again from
+            # already-normalised fields, R7-03, so the press's own form is looked up, not the last one computed)
+            for _ in range(3):
+                await show()
+                own=(pressed,shown.get('canonical',{}).get(pressed))
+                # another computation (the page's first, under load; a field's event) superseded the press's own: the
+                # fields still the press's, it is worked out again rather than refused (B34 recheck's acceptance race)
+                if shown.get('setup_for')==current() or current() not in own or others()!=choices:
+                    break
+            if current() not in own or shown.get('setup_for')!=current() or others()!=choices:
+                ui.notify("the fields changed while the setup was being updated, or it could not be shown: check "
+                          "the setup, then press Scan again")
+                return
+            inputs=(*current(),inputs[5],inputs[6])  # the press's fields as the setup shown has them (normalised)
         try:
             model,token=await run.io_bound(_ready_to_scan,root,catalog,*inputs,shown.get('invalid'))
         except (ValueError,KeyError,TypeError,yaml.YAMLError) as error:
             ui.notify(str(error))
             return
-        _start(root,"track1","model",{'model':inputs[0]},
+        _start(root,"track1",forms.study_title(named, catalog or "", getattr(model, "name", "") or "model"),
+            {'model':inputs[0]},
             lambda f,p:forms.track1_command(catalog or p['model'],f,inputs[1],inputs[2],literature,
                 coverage_depth=depth[0],coverage_budget=depth[1],
                 coverage_strategy=depth[2],coverage_exploration=depth[3],
                 approved_model_hash=model_identity(model),mediator_ratio=inputs[3],reviewed_scan_hash=token,
-                private_limits=inputs[4],profile=inputs[5],**halo_choice,discovery=survey),batch=to_batch)
+                private_limits=inputs[5],profile=inputs[6],**halo_choice,discovery=survey,tie=inputs[4],name=named),
+               batch=to_batch)
 
-    for field in (spec,x,y):
+    for field in (spec,x,y,tied):
         field.on('blur',show)
+        # also as it is typed or pasted, once the typing pauses (SA-01: a model pasted with focus kept, or axes typed
+        # without leaving the field, had left the setup shown stale)
+        field.on('update:model-value',show,throttle=1.0,leading_events=False)
     ratio.on_value_change(show)
+    study_name = ui.input("Study name (optional)", placeholder="the model's name if left empty").classes("w-96").mark("study_name")          # OT-14: the job's and the study's title
     ui.button("Scan",on_click=submission.once(scan_model)).mark('run_model_scan').props('color=primary')
+    if catalog:
+        _plane_choice_panel(root, catalog)
     ui.timer(0.01,show,once=True)
 
 
-def _shown_setup(model,setup,x,y,ratio,shown):
+def _shown_setup(model,setup,x,y,ratio,shown,refresh=None):
     """The scan setup as it will run: its table editor (an edit applies at once, and Scan runs it) and its YAML;
     returns the column the setup check is shown in. Scan accepts what is shown; an invalid table stops it (S18-08)."""
     ui.label("Scan setup: active coordinates, fixed values and parameter relations").classes("font-medium")
@@ -359,6 +400,8 @@ def _shown_setup(model,setup,x,y,ratio,shown):
         shown.pop('invalid',None)
         state.text="edited: Scan runs the edited setup"
         state.classes(replace="text-sm text-gray-700")
+        if refresh is not None:                      # the check's card and the YAML follow the edit (SA-01)
+            refresh()
 
     def invalid(reason) -> None:          # an invalid table never runs (S18-08)
         shown.update(invalid=reason)
@@ -371,28 +414,65 @@ def _shown_setup(model,setup,x,y,ratio,shown):
     return ui.column().classes('w-full')
 
 
-def _ready_to_scan(root,catalog,model_text,x,y,ratio,personal_limits,profile,invalid=None):
+def _plane_choice_panel(root: Path, catalog: str) -> None:
+    """For a library model on the generic route: let the model builder choose the plane (OT-01; paid, opt-in, its
+    model and cap shown). It proposes the two axes and what m_med is, from the model's own coordinates; ADROIT checks
+    the proposal, and its link opens this form with it filled in, to see and edit before Scan. Nothing else here
+    changes: the default plane stays."""
+    from adroit.core.pricing import DEFAULT_PRIMARY, PRIMARY_MODELS
+    from adroit.ui.pages import budget_form, model_select
+    with ui.expansion("Let the model builder choose the plane (paid)").classes("w-full").mark("plane_choice"):
+        ui.label("For a model on the generic route: a language model proposes the two axes, their ranges and what m_med "
+                 "is (a mediator's mass, a vector's mass through its vacuum value, or a coupling), from this model's "
+                 "own coordinates, with its reason. ADROIT checks the proposal; you see it filled in here and may edit "
+                 "it before scanning. Every number of the study still comes from the scan.").classes("text-sm")
+        chosen = model_select("the model builder", PRIMARY_MODELS, DEFAULT_PRIMARY, default=DEFAULT_PRIMARY)
+        gate = budget_form("the most the proposal may spend ($)", models=(chosen,), mark="plane_choice")
+
+        def start() -> None:
+            from adroit.orchestrator.model_intake import Intake
+            from adroit.ui import engine
+            from adroit.ui.pages import rel
+            verdict = gate()
+            if not verdict.ok:
+                ui.notify(verdict.message)
+                return
+            try:
+                session = Intake().start(verdict.amount, chosen.value, approval=verdict.approval)
+                folder = forms.new_folder(root, "plane_choice", catalog.split(":")[-1][:12])
+                command = ["models", "plane", session.session_id, catalog, "--budget", f"{verdict.amount:g}",
+                           "--out", str(folder)]
+                job = engine.launch(command, folder, "The model builder's plane", confirmed_budget=verdict.amount,
+                                    approval=verdict.approval)
+                submission.go("/live?path=" + quote(rel(root, job.folder), safe="/"))
+            except (ValueError, OSError) as error:
+                ui.notify(str(error))
+        # one press, one funded proposal (B34-01: two quick presses had made two sessions, each with its cap)
+        ui.button("Propose the plane", on_click=submission.once(start)).props("outline").mark("start_plane_choice")
+
+
+def _ready_to_scan(root,catalog,model_text,x,y,ratio,tie,personal_limits,profile,invalid=None):
     """The model and the token of the setup Scan runs, computed from the inputs as they stood when Scan was pressed
     (pressing Scan accepts it: the owner, 2026-11-22); run off the event loop. ValueError if the table is invalid, the
     model differs from the saved one, or the check is blocked."""
     if invalid:
         raise ValueError(f"the scan table is invalid ({invalid}): correct it before scanning")
-    model,setup,token=forms.review_scan(model_text,x,y,ratio)
+    model,setup,token=forms.review_scan(model_text,x,y,ratio,tie=tie)
     if catalog:
         from adroit.library.personal import Catalog
         Catalog().verify_calculation(catalog,model,'track1')
-    check=_track1_check(root,model,x,y,ratio,token,personal_limits,profile)
+    check=_track1_check(root,model,x,y,ratio,token,personal_limits,profile,*([tie] if tie else []))
     if check.blocked:
         raise ValueError("the setup check is blocked: "+next(i.message for i in check.items if i.severity=='blocking'))
     return model,token
 
 
-def _track1_check(root,model,x,y,ratio,token,personal_limits,profile):
+def _track1_check(root,model,x,y,ratio,token,personal_limits,profile,tie=''):
     """The Track 1 setup check (``orchestrator.setup_check``) from plain values, so that it can run in a worker thread."""
     from adroit.orchestrator.setup_check import check_track1
     from adroit.library.experimental_profiles import selected
     chosen=selected(profile) if profile!='none' else ''
-    return check_track1(model,x,y,ratio,token,list(personal_limits),chosen,root=root)
+    return check_track1(model,x,y,ratio,token,list(personal_limits),chosen,root=root,tie=tie)
 
 
 def _survey_pin(discovery: str):
@@ -406,7 +486,7 @@ def _survey_pin(discovery: str):
 
 
 def track1(root: Path, model: str = "",catalog: str = '',portal: str = '',limits: str = '',discovery: str = '',
-           survey: str = '') -> None:
+           survey: str = '', tie: str = '', x: str = '', y: str = '') -> None:
     """The Constrain a model (Track 1) wizard: where the model comes from (the library, your own, or built from
     fields, a Lagrangian or words), then the scan; or a coefficient derivation. ``limits`` (comma-separated private
     limits) and ``discovery`` (a frozen survey assessment) come from a constraint survey's "Proceed" (JU1), with
@@ -457,7 +537,7 @@ def track1(root: Path, model: str = "",catalog: str = '',portal: str = '',limits
         with ui.tab_panel(t_text):
             _words_panel(root)
         with ui.tab_panel(t_scan):
-            _scan_panel(root,preset,catalog,personal_limits,profile,discovery)
+            _scan_panel(root,preset,catalog,personal_limits,profile,discovery,tie=tie,x_text=x,y_text=y)
 
 
 def _surveyed_model(session: str) -> str:
@@ -534,7 +614,7 @@ def track2(root: Path,catalog: str = '',anomaly: str='') -> None:
            subtitle="Track 2")
     batch_switch()
     sig = _signal_section(anomaly)
-    _searched_card(sig.experiment)
+    card = _searched_card(sig.experiment)
     from adroit.ui.halo import halo_section
     from adroit.ui.style import section
     with section("The halo models", "Each search's own published halo by default; one fixed common benchmark for the "
@@ -543,6 +623,11 @@ def track2(root: Path,catalog: str = '',anomaly: str='') -> None:
         halo = halo_section("track2")
     search = _agent_section()
     cand = _candidates_section(catalog)
+    card.own = lambda: (len(cand.saved.value or []) + bool((cand.model.value or "").strip()), cand.masses.value,
+                        cand.library.value)
+    for control in (cand.saved, cand.model, cand.library, cand.masses):   # the card follows the command's choices
+        control.on_value_change(lambda _: card.refresh())
+    card.refresh()
     opt = _options_section(root)
 
     def lines(box) -> list[str]:
@@ -562,11 +647,13 @@ def track2(root: Path,catalog: str = '',anomaly: str='') -> None:
                 return
         agent = ({"agent": True, "agent_rounds": int(search.rounds.value or 3), "agent_model": search.model.value,
                   "budget": paid.amount} if paid else {})
-        _start(root, "signal", sig.experiment(), inputs, lambda f, p: forms.signal_command(
+        named = (study_name.value or "").strip()          # as pressed (OT-14)
+        _start(root, "signal", forms.study_title(named, "", sig.experiment()), inputs, lambda f, p: forms.signal_command(
             sig.experiment(), f, sig.nulls.value, int(opt.toys.value), list(p.values()) + personal,
             cand.masses.value if p or chosen else "", cand.library.value and bool(p or chosen),
             sig.unverified.value, lines(opt.required), lines(opt.preferred), opt.splittings.value, sig.profile.value,
-            lines(opt.track1_evidence), int(opt.eligibility_budget.value), opt.eligibility.value, **halo(), **agent),
+            lines(opt.track1_evidence), int(opt.eligibility_budget.value), opt.eligibility.value, **halo(), **agent,
+            name=named),
             paid.amount if paid else 0.0, paid.approval if paid else "")
 
     checked = ui.column().classes("w-full")
@@ -578,6 +665,7 @@ def track2(root: Path,catalog: str = '',anomaly: str='') -> None:
         with checked:
             render(check_signal(sig.experiment(), len(cand.saved.value or []) + bool((cand.model.value or '').strip()),
                                 int(opt.toys.value)))
+    study_name = ui.input("Study name (optional)", placeholder="the model's name if left empty").classes("w-96").mark("study_name")          # OT-14
     with ui.row().classes("mt-2"):
         ui.button("Check setup ($0)", on_click=check).props("outline").mark("check_setup")
         ui.button("Fit, combine and rank", on_click=submission.once(go)).props("color=primary")
@@ -632,23 +720,43 @@ def _agent_section() -> SimpleNamespace:
     return SimpleNamespace(agent=agent, model=model, rounds=rounds, gate=gate)
 
 
-def _searched_card(experiment) -> None:
+def _searched_card(experiment) -> SimpleNamespace:
     """2. What will be searched, for the search chosen (``experiment()``): the library's space or the collaboration's
-    own, how it is ranked, and what the global significance counts (the owner, 2026-11-18: the page had not said)."""
+    own, your own models with it or alone, as the command will search (``searched_words``; PS-07: the card had named
+    the default space while your models alone replaced it), how it is ranked, and what the global significance
+    counts (the owner, 2026-11-18: the page had not said). ``own``, set once your models' section exists: (how many,
+    their masses, the library's space as well)."""
     from adroit.ui.style import section
+    state = SimpleNamespace(own=lambda: (0, "", True), refresh=lambda: None)
     with section("2. What will be searched", "Nothing to choose here: the space every run searches, and how it ranks."):
         @ui.refreshable
         def card() -> None:
-            ui.label(searched_space(experiment())).classes("text-sm").mark("searched_space")
+            ui.label(searched_words(experiment(), *state.own())).classes("text-sm").mark("searched_space")
             ui.label("Each candidate is fitted to the events (its likelihood ratio against the background alone); the "
                      "leading classes are combined with the null searches and ranked by AIC (lowest first; within "
                      "ΔAIC ≤ 2 indistinguishable). The global significance counts every candidate searched (the "
                      "look-elsewhere effect). Your own models, below, are optional and added to the space.") \
                 .classes("text-sm text-gray-700")
         card()
+    state.refresh = card.refresh
     selector = getattr(experiment, "selector", None)
     if selector is not None:
         selector.on_value_change(lambda _: card.refresh())
+    return state
+
+
+def searched_words(name: str, own: int = 0, masses: str = "", library: bool = True) -> str:
+    """What the command searches, in words, from the same choices (PS-07): the default space alone; your ``own``
+    models (at ``masses``) beside it; or your models alone where ``library`` is unticked (``forms.signal_command``
+    passes the library's space only with your models chosen)."""
+    if not own:
+        return searched_space(name)
+    at = [m.strip() for m in (masses or "").split(",") if m.strip()]
+    yours = (f"your {own} model{'s' if own > 1 else ''}, each fitted at {len(at)} mass{'es' if len(at) != 1 else ''}"
+             + (f" ({', '.join(at)} GeV)" if at else ""))
+    if not library:
+        return f"Only {yours}: the default space is not searched (tick \"the library's space as well\" to add it)."
+    return searched_space(name) + f" With it: {yours}."
 
 
 def searched_space(name: str) -> str:
@@ -744,8 +852,9 @@ def _track1_studies(root: Path) -> dict[str, str]:
     return {str(found.path): listed(found) for found in offered(root, ('track1',))}
 
 
-def single(root: Path) -> None:
-    """The Explain a signal wizard: one model against one search with events."""
+def single(root: Path, catalog: str = "") -> None:
+    """The Explain a signal wizard: one model against one search with events; ``catalog``, a library revision chosen
+    in its picker and loaded into the editor (OT-10: a model's page leads here)."""
     from adroit.ui.style import section
     header("Explain a signal",
            "Test one model of your choosing against a signal: fit its masses and couplings to the events, measure its "
@@ -755,7 +864,7 @@ def single(root: Path) -> None:
     batch_switch()
     with section("1. The signal"):
         experiment, unverified = _experiment()
-    saved, model, loaded = _single_model_section()
+    saved, model, loaded = _single_model_section(catalog)
     from adroit.ui.halo import halo_section
     with section("The halo", "The preset halo region by default (a point is decided only if it is so over ρ₀, v₀ and "
                  "v_esc's joint 95% region); each experiment's published halo; or one fixed common benchmark (SHM, "
@@ -782,10 +891,11 @@ def single(root: Path) -> None:
             ui.notify(str(error))
             return
         inputs = ({} if pinned else {"model": model.value}) | files
-        _start(root, "single_idea", "idea", inputs,
+        named = (study_name.value or "").strip()          # as pressed (OT-14: it had been "idea")
+        _start(root, "single_idea", forms.study_title(named, pinned or model.value or "", "study"), inputs,
                lambda f, p: forms.single_idea_command(pinned or p["model"], experiment(), f, masses.value,
                                                       int(toys.value), int(grid.value), lit.value, unverified.value,
-                                                      advanced={**options, **{k: p[k] for k in files}}))
+                                                      advanced={**options, **{k: p[k] for k in files}}, name=named))
     checked = ui.column().classes("w-full")
 
     def check() -> None:
@@ -800,19 +910,21 @@ def single(root: Path) -> None:
                                     unverified.value, root=root))
             except (ValueError, TypeError, yaml.YAMLError) as error:
                 ui.label(f"The setup cannot be checked yet: {error}").classes("text-sm text-red-700")
+    study_name = ui.input("Study name (optional)", placeholder="the model's name if left empty").classes("w-96").mark("study_name")          # OT-14
     with ui.row():
         ui.button("Check setup ($0)", on_click=check).props("outline").mark("check_setup")
         ui.button("Run the study", on_click=submission.once(run)).props("color=primary")
 
 
-def _single_model_section() -> tuple[ui.select, ui.textarea, dict[str, str]]:
+def _single_model_section(catalog: str = "") -> tuple[ui.select, ui.textarea, dict[str, str]]:
     """2. The model: one from the standard or the personal library (loaded into the editor, its text kept to tell an
-    edit) or a typed one."""
-    from adroit.ui.model_library import UNLISTED, choice_yaml, filled_later, model_choices, standard_unsupported
+    edit) or a typed one; ``catalog``, a revision chosen and loaded at once (pinned by its reference, OT-10)."""
+    from adroit.ui.model_library import LOADING, UNLISTED, choice_yaml, filled_later, model_choices, standard_unsupported
     from adroit.ui.style import section
     with section("2. The model", "A model from the standard or your personal library, or a typed model (YAML) with "
                  "values for its couplings."):
-        saved = ui.select({}, label="a model from the library").classes("w-full")
+        saved = ui.select({catalog: LOADING} if catalog else {}, value=catalog or None,
+                          label="a model from the library").classes("w-full")
         filled_later(saved, lambda: model_choices('track1'))           # off the event loop (OL-01)
         ui.label(UNLISTED).classes('text-xs text-gray-600')
         ui.label(standard_unsupported()).classes('text-xs text-gray-600').mark('standard_unsupported')
@@ -823,6 +935,11 @@ def _single_model_section() -> tuple[ui.select, ui.textarea, dict[str, str]]:
             if saved.value:
                 model.value = loaded["text"] = choice_yaml(saved.value)
         saved.on_value_change(lambda _: load_saved())
+        if catalog:
+            try:
+                load_saved()
+            except (ValueError, KeyError, OSError) as error:
+                ui.label(f"{catalog} could not be loaded: {error}").classes("text-sm text-red-700")
     return saved, model, loaded
 
 

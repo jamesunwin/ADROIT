@@ -44,6 +44,11 @@ class Scattering:
     pending: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     inelastic: bool = False
+    # where the scattering is inelastic only: the splitting δ to the partner (keV) and the off-diagonal vertex's
+    # nucleon couplings at q → 0 (OB-12, 2026-12-01; None where they cannot be established, and why)
+    splitting_kev: float = 0.0
+    inelastic_nucleon: Nucleon | None = None
+    inelastic_reason: str = ""
 
 
 # --- the loop library ------------------------------------------------------------------------------------------
@@ -111,6 +116,84 @@ def _lepton_partner(mb, rules) -> Nucleon | None:
 
 # --- inelastic scattering --------------------------------------------------------------------------------------
 
+UNREDUCED = ("C62", "C63", "C76", "C77", "C78")      # DirectDM's momentum-suppressed operators: not O1 or O4 at q → 0
+
+
+def inelastic_couplings(mb, rules, partner: str) -> tuple[Nucleon | None, str]:
+    """(the nucleon couplings at q → 0 of the dark matter's off-diagonal vertex to ``partner``, or None; why not)
+    (OB-12): the pair matched as a Dirac current through each exchanged boson, the top integrated out as in the
+    ordinary matching (the auditor's OIR-02: a scalar exchange's top had been dropped, and its gluon coupling with it).
+    Between two Majorana states the vector vertex is imaginary (χ̄₁γ^μχ₂ = −χ̄₂γ^μχ₁); only |c|² enters an inelastic
+    rate (its final state differs, so it interferes with no elastic amplitude), so one overall phase, the leading
+    vertex's, is removed. The result equals the elastic Dirac current's with the Majorana mass set to zero (the test of
+    this normalisation). None, with the reason, where the exchanges' phases differ after that, a vector and a scalar
+    part both appear, an operator that is not O1 or O4 at q → 0 appears (OIR-05: a momentum-suppressed one had been
+    dropped and the scattering left zero), or nothing couples."""
+    import cmath
+    from dataclasses import replace
+    from adroit.model_building.feynman import yukawa_mass
+    dm = mb.spectrum.dark_matter()
+    found = dd.exchanges(rules, dm.name, partner, "D")
+    leads = [v if abs(v) >= abs(a) else a for x in found for v, a in [x.dm]]
+    lead = max(leads, key=abs, default=0j)
+    if not abs(lead):
+        return None, "nothing couples the dark matter to its partner through a boson that couples to quarks"
+    turn = cmath.exp(-1j * cmath.phase(lead))
+    turned = [replace(x, dm=(x.dm[0] * turn, x.dm[1] * turn)) for x in found]
+    if any(abs(complex(c).imag) > 1e-9 * abs(lead) for x in turned for c in x.dm):
+        return None, "its exchanges' vertices differ in phase: their interference is not reduced here"
+    masses = {q: yukawa_mass(q) for q in dd.QUARKS}
+    c: dict[str, float] = {}
+    notes: list[str] = []
+    for x in turned:
+        carried = dd._carried(mb, x, masses, notes)
+        if carried is None:
+            return None, notes[-1] if notes else "its quark couplings carry two Yukawa conventions"
+        dd._fermion_exchange(c, x, carried)
+    dd._top(c, "D", notes)                     # the top integrated out, as ``dd_matching.match`` does (OIR-02)
+    scale = max((abs(v) for v in c.values()), default=0.0)
+    unreduced = sorted({k[:3] for k, v in c.items() if k.startswith(UNREDUCED) and abs(v) > 1e-12 * scale})
+    if unreduced:
+        return None, (f"its off-diagonal vertex gives momentum-suppressed operators ({', '.join(unreduced)}, "
+                      "DirectDM's basis) whose inelastic response is not computed")
+    n = dd.nucleon_couplings(dd.Matching("D", dm.mass_gev, turned, [], {k: v for k, v in c.items() if v}, notes,
+                                         masses, {}))
+    out = {}
+    for name in ("c1_p", "c1_n"):
+        even, odd = n[name], n[f"{name}_odd"]
+        if even and odd:                       # both parts: their relative sign is not a single operator's
+            return None, "its coherent coupling has both a vector and a scalar part, whose interference is not reduced"
+        out[name] = even or odd                # one part: its sign kept, and with it the isospin
+    out.update(c4_p=n["c4_p"], c4_n=n["c4_n"])
+    scale = max(abs(v) for v in out.values())
+    if not scale:
+        return None, "its off-diagonal vertex gives no O1 or O4 coupling at q → 0"
+    out = {k: (v if abs(v) > 1e-12 * scale else 0.0) for k, v in out.items()}     # rounding noise is not a coupling
+    return Nucleon(**out), ""
+
+
+def inelastic_state(mb, rules) -> tuple[str, float, str] | None:
+    """(the partner, its splitting in GeV, the boson joining them) of ``inelastic_partner``; None if none."""
+    dm = mb.spectrum.dark_matter()
+    near = {s.name: s.mass_gev - dm.mass_gev for s in mb.spectrum.states
+            if s.parity == -1 and s.charge == 0 and s.name != dm.name and 0 < s.mass_gev - dm.mass_gev < XENON_REACH_GEV}
+    if not near:
+        return None
+    to_quarks = {v.legs[2].rstrip("~") for v in rules.vertices
+                 if v.kind in ("FFV", "FFS") and v.legs[0].rstrip("~") in dd.QUARKS}
+    for v in rules.vertices:
+        if v.kind not in ("FFV", "FFS", "VSS", "SSS"):
+            continue
+        bosons = [x for x in v.legs if x.rstrip("~") in to_quarks]
+        if len(bosons) != 1:
+            continue
+        ends = {x.rstrip("~") for x in v.legs if x != bosons[0]}
+        other = (ends - {dm.name}).pop() if dm.name in ends and len(ends) == 2 else None
+        if other in near:
+            return other, near[other], bosons[0]
+    return None
+
+
 def inelastic_partner(mb, rules) -> str:
     """A neutral Z₂-odd state within xenon's reach above the dark matter, joined to it by a boson that couples to
     quarks (a vector through FFV or VSS, a scalar through FFS or SSS); "" if none. The audit's G5-2 (G12): a scalar
@@ -164,7 +247,11 @@ def scattering(mb, rules) -> Scattering:
     if anapole is not None:
         return Scattering(anapole, m, "loop (the lepton partner's anapole)", pending, notes)
     if partner:
-        return Scattering(Nucleon(suppressed="inelastic only"), m, "inelastic", pending, notes, inelastic=True)
+        name, delta, _ = inelastic_state(mb, rules)
+        coupled, why = inelastic_couplings(mb, rules, name) if mb.spectrum.dark_matter().spin == 0.5 else (
+            None, "the dark matter is not a fermion: its inelastic matching is not computed")
+        return Scattering(Nucleon(suppressed="inelastic only"), m, "inelastic", pending, notes, inelastic=True,
+                          splitting_kev=delta * 1e6, inelastic_nucleon=coupled, inelastic_reason=why)
     suppressed = dd.momentum_suppressed(m)
     if suppressed:
         return Scattering(Nucleon(suppressed=f"momentum-suppressed at tree level ({', '.join(suppressed)})"), m,

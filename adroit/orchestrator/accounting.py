@@ -54,8 +54,9 @@ JOB, LOG = "job.json", "log.txt"            # the workbench's records in a run's
 KINDS = {("models", "step"): "model_intake", ("models", "paper"): "model_intake",
          ("experiments", "extract"): "source_interpretation", ("experiments", "import"): "source_import",
          ("constraints", "discover"): "discovery", ("constraints", "resume"): "discovery",
-         ("anomaly", "draft"): "signal_draft"}
-SESSION_KINDS = ("model_intake", "source_interpretation", "discovery")
+         ("anomaly", "draft"): "signal_draft", ("experiments", "check"): "record_check",
+         ("models", "plane"): "plane_choice"}
+SESSION_KINDS = ("model_intake", "source_interpretation", "discovery", "record_check", "plane_choice")
 PREFLIGHT = re.compile(r"paid request: .*?; committed \$([0-9]+(?:\.[0-9]+)?) of")
 DISCOVERY_SESSION = re.compile(r"discovery session ([0-9a-f]{32}) for")
 PARTIAL = re.compile(r"Partial results: (.+?); paid responses:")
@@ -278,7 +279,7 @@ def ledger_session(folder: Path, job, expected: str | None = None) -> tuple[str,
     ``expected``, a discovery run's attempt (``discovery_session``)."""
     job = facts_of(job)
     kind = kind_of(job)
-    if kind == "model_intake":
+    if kind in ("model_intake", "plane_choice"):         # the plane choice's intake session (OT-01)
         return _argument(job), "model"
     if kind == "source_interpretation" and _argument(job):
         try:
@@ -288,6 +289,8 @@ def ledger_session(folder: Path, job, expected: str | None = None) -> tuple[str,
             return _argument(job), "source"
     if kind == "discovery":
         return discovery_session(Path(folder), job, expected)[0], "source"
+    if kind == "record_check":                 # its check session's own ledger, in the experimental library (PR-11)
+        return _argument(job), "source"
     return "", ""
 
 

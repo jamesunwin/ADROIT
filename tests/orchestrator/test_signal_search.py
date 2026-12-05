@@ -200,3 +200,105 @@ def test_the_whole_report_bounds_a_p_no_toy_reached(toys):  # noqa: F811
     text = signal.report(zero)
     assert "p = 0.00e+00" not in text and "p = 0.0e+00" not in text
     assert text.count("≥3.72σ (p < 0.0036: no toy of 1,000 reached it") >= 2        # the opening and the section
+
+
+def test_unicode_superscript_and_signed_numbers_and_inexact_labels_are_checked():
+    """R7-02 (1.0.2; the auditor's controls/report_edges.py): "9.87𝜎" (a mathematical italic σ), "9² events" (a superscript),
+    "Z−2.31σ" (a minus after a letter) and "L99s@4000" (a label not the result's) had passed unchecked."""
+    text, removed = signal_search.checked_numbers(
+        "Z 9.87𝜎; 9² events; Z−2.31σ; L99s@4000; L12s@4000 leads with Z 2.31σ, the 1st", "2.31 L12s@4000",
+        {"L12s@4000"})
+    assert removed == ["9.87", "92", "−2.31", "99"]
+    assert text == ("Z [a number not in the result]σ; [a number not in the result] events; Z[a number not in the "
+                    "result]σ; L[a number not in the result]s@4000; L12s@4000 leads with Z 2.31σ, the 1st")
+
+
+def test_the_corpus_through_the_full_interpretation_and_report(toys):  # noqa: F811
+    """R7-02 through ``signal_search.run`` and the report, with the exact label and an ordinal as controls."""
+    fake = FakeLLMClient([SearchChoices(picks=[SearchPick(index=0, why="isospin")]),
+                          Interpretation(text="O1s@20 is 1st; it reads 9.87𝜎 with 9² events; O1s@99 also.")])
+    result = signal_search.run(_scan(), fake, signal_search.SearchSettings(rounds=1))
+    search = result.agent_search
+    assert search.removed_numbers == ["9.87", "92", "99"]
+    assert search.interpretation.startswith("O1s@20 is 1st; it reads [a number not in the result]σ with ")
+    report = signal.report(result)                       # the report names what it removed, never says it
+    assert "reads 9.87" not in report and "9²" not in report and "9.87𝜎" not in report
+    assert "removed: 9.87, 92, 99" in report
+
+
+def test_each_halo_s_own_significance_keeps_its_finite_toy_bound():
+    """R8-04 (1.0.2; R7-04's remainder): each halo's row printed "its own global 3.72σ" for a result no toy reached,
+    since HaloRun kept Z alone. It keeps the toys' p, their number and interval now, and is formatted as the report's
+    opening is; a non-zero p and a closed form as controls; a row saved before is qualified."""
+    from types import SimpleNamespace
+    from adroit.orchestrator.signal import HaloRun, _halo_run, _halo_significance
+    halo = SimpleNamespace(family="shm", benchmark="baxter2021")
+
+    def run(p, drawn, interval, closed=None):
+        result = SimpleNamespace(tournament=SimpleNamespace(ranking=[]), max_local_z=4.1, global_z=3.72,
+                                 global_method="toys", fits=[1, 2], candidate_failures=[], halo_resolution=None,
+                                 global_p_toys=p, global_toys=drawn, global_p_interval=interval,
+                                 global_p_closed_form=closed)
+        return _halo_run(halo, result)
+    zero = _halo_significance(run(0.0, 1000, [0.0, 0.0036]))
+    assert zero == "≥3.72σ (p < 0.0036: no toy of 1,000 reached it)" and "p = 0" not in zero
+    assert _halo_significance(run(0.0004, 10000, [0.0002, 0.0007])) == "3.72σ (p = 4.00e-04)"
+    assert _halo_significance(run(0.0, None, None, closed=1e-4)) == "3.72σ (p = 1.00e-04)"
+    legacy = HaloRun(family="shm", label="SHM", benchmark="b", max_local_z=4.1, global_z=3.72, global_method="toys",
+                     leader="O1s@20", candidates=2, failures=0)
+    assert "its p was not saved with this row" in _halo_significance(legacy)
+    assert "global_p_toys" not in legacy.model_dump(mode="json")          # an older row's form unchanged
+
+
+def test_a_leading_dot_decimal_and_a_separated_sign_are_numbers_too():
+    """B1-03 (1.0.2; the batch 1 audit, R7-02's neighbour): ".99" and "− 2.31" (its minus set apart) had passed the
+    check, through the full interpretation and report too. Each is a number now; 0.99 given admits .99."""
+    text, removed = signal_search.checked_numbers("The significance is .99 sigma, and − 2.31 sigma, then 2.31σ", "2.31")
+    assert removed == [".99", "− 2.31"] and text.endswith("then 2.31σ")
+    assert signal_search.checked_numbers("Z = .99", "0.99")[1] == []
+    assert signal_search.checked_numbers("ΔAIC − 1.50", "-1.50")[1] == []
+
+
+def test_the_leading_dot_decimal_through_the_full_interpretation_and_report(toys):  # noqa: F811
+    fake = FakeLLMClient([SearchChoices(picks=[SearchPick(index=0, why="isospin")]),
+                          Interpretation(text="O1s@20 leads at .99 sigma.")])
+    result = signal_search.run(_scan(), fake, signal_search.SearchSettings(rounds=1))
+    assert result.agent_search.removed_numbers == [".99"]
+    assert "at .99 sigma" not in signal.report(result)
+
+
+
+def test_a_p_no_toy_reached_is_a_bound_in_the_report_the_page_and_the_bundle(toys):  # noqa: F811
+    """PT-03's test (completed 2026-11-30): the fixed scan's own global p, where no toy reached the observed maximum, is
+    a finite-toy bound with a Z that is a lower bound in the report, on the page and in a bundle's saved summary,
+    never "p = 0"; a closed-form p is stated as computed, never as a toy bound."""
+    from adroit.evidence.results import summary
+    from adroit.ui.pages import global_significance
+    fixed = _scan()
+    method = ("1,000 background-only toys (expected background 0.2 events); no toy reached the observed maximum: "
+              "p < 0.0036 (95%), so Z ≥ 2.69 is a lower bound")
+    zero = fixed.model_copy(update={"global_z": 2.69, "global_p_toys": 0.0, "global_p_closed_form": None,
+                                    "global_toys": 1000, "global_p_interval": [0.0, 0.0036], "global_method": method})
+    report, page = signal.report(zero), global_significance(zero)
+    rows = dict(signal.summary_rows(summary("signal", zero)))
+    for text in (report, page, *rows.values()):
+        assert "p = 0.0" not in text and "p = 0 " not in text
+    assert "global significance ≥2.69σ by" in report and "(p < 0.0036: no toy of 1,000 reached it" in report
+    assert "≥2.69σ" in page
+    assert rows["global_p_toys"].startswith("0 of its toys reached") and rows["global_z"].startswith("≥2.69")
+    closed = zero.model_copy(update={"global_p_closed_form": 1e-320, "global_method": "one-event closed form"})
+    assert "no toy" not in global_significance(closed).split("It belongs")[0]
+
+
+def test_signal_best_fits_opens_in_brief_and_closes_with_its_terms(toys):  # noqa: F811
+    """OB-09 (1.0.2): the report opens with "In brief" (the excess and its global significance, the best-ranked
+    candidate, its agreement with the null searches), read from the result, above the unchanged table, and closes with
+    the terms it uses."""
+    fixed = _scan()
+    text = signal.report(fixed)
+    brief, table = text.index("## In brief"), text.index("| rank | candidate |")
+    assert brief < table and "## Terms used" in text and text.index("## Terms used") > table
+    assert f"among the {len(fixed.fits)} candidates tried is {fixed.max_local_z:.2f}σ" in text
+    leader = fixed.tournament.ranking[0]
+    assert (f"{leader.label} ranks first" in text) or ("Background alone ranks first" in text)
+    assert "**global significance**:" in text

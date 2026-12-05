@@ -62,3 +62,29 @@ def test_index_round_trip_insert_then_find() -> None:
 
     results = search(collection, "qubit entanglement superposition", k=1)
     assert len(results) == 1 and results[0].source == "quantum"
+
+
+def _words(n: int, word: str) -> str:
+    return " ".join(f"{word}{i}" for i in range(n))
+
+
+def test_a_replaced_paper_leaves_no_old_passage_searchable() -> None:
+    """LT16-02 (1.0.2): a source's chunks had been upserted by position, so a shorter replacement left the old tail,
+    still retrieved as that source's text. The whole chunk set is replaced; another source is kept."""
+    collection = open_collection()
+    long = Paper(source_id="paper:a", title="A", authors=["X"], year=2020, text=_words(2000, "old"))
+    other = Paper(source_id="paper:b", title="B", authors=["Y"], year=2021, text=_words(100, "other"))
+    ingest_papers([long, other], collection)
+    before = set(collection.get(where={"source_id": "paper:a"})["ids"])
+    assert len(before) > 2
+    short = Paper(source_id="paper:a", title="A", authors=["X"], year=2020, text=_words(50, "new"))
+    for _ in range(2):                                   # the update repeated
+        assert ingest_papers([short], collection) == 1
+        ids = collection.get(where={"source_id": "paper:a"})["ids"]
+        assert ids == ["paper:a#0"]
+        assert all("old" not in d for d in collection.get(where={"source_id": "paper:a"})["documents"])
+    assert collection.get(where={"source_id": "paper:b"})["ids"] == ["paper:b#0"]
+    empty = Paper(source_id="paper:a", title="A", authors=["X"], year=2020, text="")
+    assert ingest_papers([empty], collection) == 0
+    assert collection.get(where={"source_id": "paper:a"})["ids"] == []
+    assert collection.get(where={"source_id": "paper:b"})["ids"] == ["paper:b#0"]

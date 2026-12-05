@@ -278,3 +278,19 @@ def test_the_whole_report_opens_with_the_summary() -> None:
     text = single_idea.report(result)
     assert "## In brief" in text and text.index("## In brief") < text.index("## 1. The fit")
     assert "matches the events best at m_χ = 20 GeV" in text and "its significance is 1.6σ" in text
+
+
+@pytest.mark.parametrize("status", ["viable", "pending"])
+def test_a_relic_point_found_only_in_an_equation_of_state_table_is_named_as_the_table_s(status) -> None:
+    """MF-13 (1.0.2; the auditor's summary_support.py): sampled masses below the criterion, no nominal relic point, and the
+    upper table's point at 20 GeV meeting it. The couplings' sentence counted the table's refit while the relic
+    sentence said no such point was resolved: the opening contradicted itself. The relic sentence now says the nominal
+    has none and names the table's point, as depending on the equation of state; the conclusion stays undecided."""
+    band = [_point(10.0, z=0.2, fit=_fit(q0=0.04)), _point(30.0, z=0.3, fit=_fit(q0=0.09))]
+    result = _result(band, tables={"upper": [_thermal(20.0, 4.0, status=status)]}, level="undetermined",
+                     summary="the upper table has a thermal point at 20 GeV where nominal has none")
+    text = _text(result)
+    assert "matches the events at least 1σ better than background alone at 20 GeV" in text
+    assert "With the nominal equation of state, no point where the relic density is right was resolved" in text
+    assert "the upper table's at 20 GeV" in text and "depends on the equation of state" in text
+    assert "No point where the relic density is right was resolved among the masses searched" not in text

@@ -225,6 +225,7 @@ def signal(experiment: str = typer.Option(..., "--experiment",
            agent_rounds: int = typer.Option(3, "--agent-rounds", min=1, max=5, help="with --agent: the most rounds"),
            agent_model: str = typer.Option("", "--agent-model", help="with --agent: the agent's model (default Claude Opus 5.5)"),
            budget: float = typer.Option(0.0, "--budget", help="dollars: with --agent, the most its language model may spend"),
+           name: str = typer.Option("", "--name", help="the study's name: its title, and a safe form of it its folder's (OT-14)"),
            out: str = typer.Option("", "--out", help="folder (default: runs/signal_<experiment>)")) -> None:
     """Path 2 (DM6): fit a model space (or users' models) to a search's events and rank the candidates. $0; with
     --agent the agent-led search after it is paid: calls a language model behind the budget gate."""
@@ -253,7 +254,7 @@ def signal(experiment: str = typer.Option(..., "--experiment",
                                      **({'eligibility_settings':EligibilitySettings(enabled=not no_eligibility,max_candidates=eligibility_budget)}
                                         if no_eligibility or eligibility_budget!=32 else {}),
                                      **(_track2_halos(halo, halo_family) if halo or halo_family else {}),
-                                     **({'search': search} if search else {}))
+                                     **({"search": search} if search else {}), **({"title": name} if name else {}))
     except ValueError as error:
         raise typer.BadParameter(str(error)) from None
     typer.echo(report)
@@ -572,7 +573,9 @@ def track1(ctx: typer.Context, model: Path = typer.Argument(None, help="YAML: a 
            reviewed_scan_hash: str = typer.Option("", "--reviewed-scan-hash", help="require the reviewed engine, fixed values and scan setup"),
            private_limit: list[str] = typer.Option([],"--private-limit",help="pinned reviewed private-limit reference; repeat for independent selected inputs"),
            discovery: str = typer.Option("", "--discovery", help="a frozen constraint-discovery assessment (discovery:SESSION@HASH, from adroit constraints coverage): its unresolved relevant constraints keep allowed points pending"),
+           tie: str = typer.Option("", "--tie", help="the generic route's m_med coordinate: a mediator's mass, a vector massive through a vacuum value, or a coupling (adroit models coordinates lists them); default the model's own"),
            parent: str = typer.Option("", "--parent", help="the study this one comes from (DM14)"),
+           name: str = typer.Option("", "--name", help="the study's name: its title, and a safe form of it its folder's (OT-14)"),
            out: str = typer.Option("", "--out", help="folder (default: runs/track1_<model>)")) -> None:
     """Track 1 (DM13): validity, the parameter scan, the verdict on the thermal-relic contour, plots, literature. $0."""
     if resume and not out:
@@ -590,13 +593,15 @@ def track1(ctx: typer.Context, model: Path = typer.Argument(None, help="YAML: a 
                               likelihood, relic_theory, theory, x, y, ratio)}
     if discovery:
         changes["discovery"] = discovery
+    if tie:
+        changes["tie"] = tie
     if halo or halo_family:
         changes["halo"] = _halo_option(halo, halo_family)
     request = _track1_request(model, portal, approved_model_hash, changes)
     from adroit.orchestrator import runs
     try:
         folder, report = runs.track1(request, Path(out) if out else None, portal or model.stem,
-                                     Path(parent) if parent else None, resume=resume)
+                                     Path(parent) if parent else None, resume=resume, **({"title": name} if name else {}))
     except ValueError as error:
         raise typer.BadParameter(str(error)) from None
     typer.echo(report)
@@ -607,7 +612,7 @@ def track1(ctx: typer.Context, model: Path = typer.Argument(None, help="YAML: a 
 _TRACK1_SETTINGS = ("x", "y", "ratio", "literature", "no_literature", "unverified", "propagation", "likelihood", "exact_limits",
                     "relic_theory", "theory", "coverage_depth", "coverage_budget", "coverage_strategy",
                     "coverage_exploration", "approved_model_hash", "reviewed_scan_hash", "private_limit", "profile",
-                    "discovery", "halo", "halo_family")
+                    "discovery", "halo", "halo_family", "tie")
 
 
 def _track1_resume(ctx: typer.Context, out: str, parent: str) -> None:
@@ -896,10 +901,15 @@ def single_idea(ctx: typer.Context,
                 profile: str = typer.Option('','--profile',help='pinned experimental profile; default active, none for packaged defaults'),
                 discovery: str = typer.Option("", "--discovery", help="a frozen constraint-discovery assessment (discovery:SESSION@HASH): its unresolved relevant constraints keep allowed points pending"),
                 parent: str = typer.Option("", "--parent", help="the study this one comes from"),
+                resume: bool = typer.Option(False, "--resume", help="continue an interrupted run in --out: its fit is "
+                                            "computed again, its Track 1 plane continues from its checkpoints"),
+                name: str = typer.Option("", "--name", help="the study's name: its title, and a safe form of it its folder's (OT-14)"),
                 out: str = typer.Option("", "--out", help="folder (default: runs/single_idea_<model>_<experiment>)")) -> None:
     """DM14: one idea as the explanation of an anomaly: fit, tension, best-fit band and Track 1 around it. $0."""
+    if resume and not out:
+        raise typer.BadParameter("--resume requires --out")
     if request_file is not None:
-        _saved_single_idea(ctx, request_file, out, parent, request_sha256)
+        _saved_single_idea(ctx, request_file, out, parent, request_sha256, resume)
         return
     if request_sha256:
         raise typer.BadParameter("--request-sha256 names a saved request's identity: give it with --request")
@@ -926,10 +936,11 @@ def single_idea(ctx: typer.Context,
                                 physical_fit_settings=FitSettings(grid=fit_grid,max_evaluations=fit_evaluations),
                                 native_joint=JointSettings(null_experiment=native_joint,toys=native_toys,
                                     seed=native_seed,max_toy_fits=native_fit_budget,domain=domain) if native_joint else None)
-    _single_idea_run(request, propagation, discovery, halo, out, parent, halo_family)
+    _single_idea_run(request, propagation, discovery, halo, out, parent, halo_family, resume, name=name)
 
 
-def _saved_single_idea(ctx: typer.Context, path: Path, out: str, parent: str, expected: str = "") -> None:
+def _saved_single_idea(ctx: typer.Context, path: Path, out: str, parent: str, expected: str = "",
+                       resume: bool = False) -> None:
     """Run the single-idea request saved in ``path`` as saved (``promote._offer``'s completion that waited for the
     researcher's choice): its halo (a fixed benchmark's whole snapshot, the region with its budgets) and every setting
     its own, checked as a fresh run checks them, never resolved again from the current defaults. A model or setting
@@ -942,7 +953,7 @@ def _saved_single_idea(ctx: typer.Context, path: Path, out: str, parent: str, ex
     from pydantic import ValidationError
     from adroit.orchestrator.reanalysis import refused
     from adroit.orchestrator.single_idea import SingleIdeaRequest
-    given = [name for name in ctx.params if name not in ("request_file", "request_sha256", "out", "parent")
+    given = [name for name in ctx.params if name not in ("request_file", "request_sha256", "out", "parent", "resume")
              and getattr(ctx.get_parameter_source(name), "name", "") == "COMMANDLINE"]
     if given:
         raise typer.BadParameter("a saved request is run as saved: give no model or setting with --request (given: "
@@ -958,11 +969,11 @@ def _saved_single_idea(ctx: typer.Context, path: Path, out: str, parent: str, ex
         request = SingleIdeaRequest.model_validate_json(data)
     except ValidationError as error:
         raise typer.BadParameter(f"{path}: {refused(error)}") from None
-    _single_idea_run(request, "", "", "", out, parent)
+    _single_idea_run(request, "", "", "", out, parent, resume=resume)
 
 
 def _single_idea_run(request, propagation: str, discovery: str, halo: str, out: str, parent: str,
-                     halo_family: str = "") -> None:
+                     halo_family: str = "", resume: bool = False, name: str = "") -> None:
     """Run the single-idea request with its cosmic-ray propagation, discovery assessment and halo, if given, and
     print its report."""
     from adroit.orchestrator import runs
@@ -977,7 +988,8 @@ def _single_idea_run(request, propagation: str, discovery: str, halo: str, out: 
     if halo or halo_family:
         request = request.model_copy(update={"halo": _halo_option(halo, halo_family)})
     try:
-        folder, report = runs.single_idea(request, Path(out) if out else None, Path(parent) if parent else None)
+        folder, report = runs.single_idea(request, Path(out) if out else None, Path(parent) if parent else None,
+                                          **({"resume": True} if resume else {}), **({"title": name} if name else {}))  # OB-05, OT-14
     except ValueError as error:
         raise typer.BadParameter(str(error)) from None
     typer.echo(report)
@@ -1081,33 +1093,29 @@ def promote(run: Path = typer.Argument(..., help="a Path 2 run's folder"),
         from adroit.orchestrator.preflight import job_ledger
         llm = BudgetedLLMClient(client_for(model), dollar_budget=budget, ledger_path=job_ledger())
     try:
-        folder, report = runs.promote(run, which, options,
-                                      llm, uv_models, parent_sha256=parent_sha256)
+        folder, report, published = runs.promote_published(run, which, options,
+                                                           llm, uv_models, parent_sha256=parent_sha256)
     except KeyError as error:
         raise typer.BadParameter(str(error)) from None
     except ParentChanged as error:
         raise typer.BadParameter(str(error), param_hint="--parent-sha256") from None
     typer.echo(report)
-    _point_to_promotion(runs.promotion_record(run, which))
+    _point_to_promotion(runs.promotion_record(run, which), published)
     from adroit.orchestrator.preflight import spent_text
     typer.echo(f"children written under {folder / 'children'}" + (f"; {spent_text(llm)}" if llm else ""))
 
 
-def _point_to_promotion(record: Path) -> None:
-    """In a workbench job, the promotion's record (its path and SHA-256, ``preflight.JOB_OUTPUT``), which the job's page
-    reads to say what was made, or why nothing was (the owner, 2026-11-19: a promotion that made no study had said
-    "each promoted model is its own study")."""
-    import hashlib
+def _point_to_promotion(record: Path, sha256: str) -> None:
+    """In a workbench job, the promotion's record (its path and the SHA-256 its own publication wrote,
+    ``preflight.JOB_OUTPUT``), which the job's page reads to say what was made, or why nothing was (the owner,
+    2026-11-19: a promotion that made no study had said "each promoted model is its own study"). The digest is the
+    publication's, never the file's read afterwards, which a later publication may have replaced (MF-11)."""
     from adroit.orchestrator.preflight import JOB_OUTPUT, job_folder
     folder = job_folder()
     if folder is None:
         return
     from adroit.core.durable import write_atomic
-    try:
-        sha = hashlib.sha256(record.read_bytes()).hexdigest()
-    except OSError:
-        return                                   # the page then says it cannot read what was made
-    write_atomic(folder / JOB_OUTPUT, json.dumps({"path": str(record.resolve()), "sha256": sha}, indent=1))
+    write_atomic(folder / JOB_OUTPUT, json.dumps({"path": str(record.resolve()), "sha256": sha256}, indent=1))
 
 
 @app.command(name="studies")

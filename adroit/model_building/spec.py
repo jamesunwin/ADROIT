@@ -58,8 +58,13 @@ def _name(op: Operator, index: int, used: Counter) -> str:
     return stem if used[stem] == 1 and op.count == 1 else f"{stem}_{used[stem]}"
 
 
-def _terms(op: Operator, used: Counter) -> tuple[list[ModelTerm], list[ModelCoupling]]:
-    """A ModelSpec term (or two, for a Dirac Yukawa) and its couplings."""
+def _terms(op: Operator, used: Counter, complex_scalars: frozenset[str] = frozenset()) -> tuple[list[ModelTerm],
+                                                                                              list[ModelCoupling]]:
+    """A ModelSpec term (or two, for a Dirac Yukawa) and its couplings. A Dirac Yukawa's two real parts are hermitian
+    as written with a real scalar; with a complex one (``complex_scalars``) each needs + h.c. (AL4-13 b), and the
+    operator with the conjugated scalar carries a factor i (B2-10): with real coefficients, χ̄Γχφ + h.c. and χ̄Γχφ* + h.c.
+    both couple Re φ alone, so four coefficients spanned two directions and Im φ was reached by none; with i on the φ*
+    operator, i χ̄Γχφ* + h.c. couples Im φ, and the four span the general complex Yukawa χ̄(a + i b γ5)χφ + h.c."""
     dimension = int(round(4 - op.dimension))
     occurrences = [_occurrence(b, f) for b, f in zip(op.blocks, op.fields)]
     dirac_pair = (op.structure == "yukawa" and len(set(op.fields[:2])) == 1
@@ -67,11 +72,15 @@ def _terms(op: Operator, used: Counter) -> tuple[list[ModelTerm], list[ModelCoup
     if dirac_pair:
         out_t, out_c = [], []
         stem = _name(op, 0, used)
+        complex_ = any(f in complex_scalars for f in op.fields[2:])
+        starred = complex_ and any(o.conjugate for o in occurrences[2:])           # the φ* operator: i (B2-10)
         for label in ("scalar", "pseudoscalar"):
             name = stem + ("_s" if label == "scalar" else "_p")
-            out_t.append(ModelTerm(fields=occurrences, lorentz=label, coupling=name, text=f"{op.text} ({label})"))
-            out_c.append(ModelCoupling(name=name, mass_dimension=dimension,
-                                       justification="generated: one real part of the complex Yukawa coupling"))
+            out_t.append(ModelTerm(fields=occurrences, lorentz=label, coupling=f"I*{name}" if starred else name,
+                                   plus_hc=complex_, text=f"{op.text} ({label}" + (", times i" if starred else "") + ")"))
+            out_c.append(ModelCoupling(name=name, mass_dimension=dimension, justification=(
+                "generated: one real part of the complex Yukawa coupling" + (
+                    "; with the factor i its operator couples the scalar's imaginary part" if starred else ""))))
         return out_t, out_c
     name = _name(op, 0, used)
     term = ModelTerm(fields=occurrences, lorentz=op.lorentz, coupling=name, plus_hc=not op.hermitian, text=op.text)
@@ -168,6 +177,7 @@ def general_spec(base: ModelSpec, operators: list[Operator]) -> ModelSpec:
     used: Counter = Counter()
     terms, couplings, notes = [], [], []
     pairs, paired = _dirac_currents(operators)
+    complex_scalars = frozenset(f.name for f in base.fields if f.spin == 0 and not f.self_conjugate)
     for vector, field in pairs:
         occurrences = [Occurrence(field=vector), Occurrence(field=field, conjugate=True), Occurrence(field=field)]
         for label in ("vector", "axial"):
@@ -185,7 +195,7 @@ def general_spec(base: ModelSpec, operators: list[Operator]) -> ModelSpec:
             continue
         if op.structure == "mass" and len(set(op.fields)) == 1:
             continue
-        t, c = _terms(op, used)
+        t, c = _terms(op, used, complex_scalars)
         terms += t
         couplings += c
     assumptions = list(base.assumptions) + notes + [

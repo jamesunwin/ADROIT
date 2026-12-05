@@ -61,6 +61,7 @@ class RecordCheck(StrictModel):
     minor: list[str] = Field(default_factory=list)
     passed: bool
     previous_check: str = ""
+    images: list[str] = Field(default_factory=list)                 # SHA-256 of each page image sent, as sent (PR-06)
 
 
 class CheckOutcome(StrictModel):

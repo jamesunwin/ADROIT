@@ -4,6 +4,7 @@ run's money records are kept; nothing is deleted while a run it touches runs; a 
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import time
@@ -226,22 +227,52 @@ def _batch_of(root: Path, folder: Path) -> None:
                             items=[item], status="completed", finished=batch._now()))
 
 
-def test_a_batch_s_run_is_not_deleted_so_the_batch_keeps_its_spending(tmp_path):
-    """PR-02: the batch counts its spending from its run's folder; deleting it would lower the batch's total."""
+def _paid_batch_run(root: Path, name: str, owner: str) -> Path:
+    """A finished paid run (budget $1, $0.07 settled in its own ledger) that a batch launched (``owner``)."""
+    import json as _json
+    folder = Path(_study(root, name).folder)
+    engine.save(engine.Job(title=f"run {name}", kind="idea", command=["idea", "an idea", "--budget", "1"],
+                           folder=str(folder), status="completed", owner=owner, attempt="a" * 32))
+    rows = [{"id": "r", "state": "reserved", "provider": "anthropic", "model": "claude-opus-5-5", "reserved_usd": 0.2},
+            {"id": "r", "state": "settled", "cost_usd": 0.07}]
+    (folder / "paid.jsonl").write_text("".join(_json.dumps(r) + "\n" for r in rows))
+    return folder
+
+
+def test_a_batch_s_finished_run_is_deleted_and_the_batch_keeps_its_spending(tmp_path):
+    """PR-02's full repair (1.0.2): a run its batch has finished is deleted, its money records kept, and the batch's
+    page counts them from there, found by the run's own record (this batch's item as its launcher), not its path: the
+    batch's total is unchanged. A run the batch has still to run is not deleted."""
+    from adroit.ui import batch_page
     root = tmp_path / "runs"
-    parent, child, _ = _tree(root)
-    (root / "batches" / "b1").mkdir(parents=True)
-    _batch_of(root, child)
-    for folder in (child, parent):                      # the run itself, and a study holding it
-        plan = deletion.plan_study(root, folder)
-        assert plan.blocked and "the night's runs" in plan.blocked[0]
-        with pytest.raises(ValueError, match="lower the batch's total"):
-            deletion.delete_study(root, folder, plan)
-    r = stored()
-    used = Path(_study(root, "used", models=(r.reference,)).folder)
-    _batch_of(root, used)
-    assert deletion.plan_model(root, r.model_id).blocked
-    assert child.exists() and used.exists() and Catalog().load(r.reference)
+    batch_folder = root / "batches" / "b1"
+    batch_folder.mkdir(parents=True)
+    folder = _paid_batch_run(root, "nightly", f"{batch_folder.resolve()}#0#approval")
+    item = batch.BatchItem(title="a batch run", command=["idea", "an idea", "--budget", "1"], folder=str(folder.resolve()),
+                           budget_usd=1.0, status="completed")
+    b = batch.Batch(title="the night's runs", folder=str(batch_folder), created=batch._now(), items=[item],
+                    status="completed", finished=batch._now())
+    batch._save(b)
+    before = batch_page._item_cost(item, root, b, 0)
+    assert before.run_usd == pytest.approx(0.07)
+    plan = deletion.plan_study(root, folder)
+    assert not plan.blocked
+    deletion.delete_study(root, folder, plan)
+    assert not folder.exists()
+    after = batch_page._item_cost(item, root, b, 0)
+    assert after.run_usd == pytest.approx(0.07) and "kept money records" in after.note
+    other = batch.Batch(title="another", folder=str(root / "batches" / "b2"), created=batch._now(), items=[item],
+                        status="completed")
+    assert batch_page._item_cost(item, root, other, 0).run_usd is None      # another batch's item: not this run
+
+    queued_folder = _paid_batch_run(root, "tonight", f"{batch_folder.resolve()}#0#approval")
+    queued = item.model_copy(update={"folder": str(queued_folder.resolve()), "status": "queued"})
+    batch._save(b.model_copy(update={"items": [queued], "status": "running"}))
+    plan = deletion.plan_study(root, queued_folder)
+    assert plan.blocked and "has still to run it or is running it" in plan.blocked[0]
+    with pytest.raises(ValueError):
+        deletion.delete_study(root, queued_folder, plan)
+    assert queued_folder.exists()
 
 
 def test_a_publication_cannot_start_while_the_delete_holds_its_studies(tmp_path, monkeypatch):
@@ -499,16 +530,16 @@ def test_only_a_run_in_the_runs_folder_can_be_deleted(tmp_path):
     assert outside.exists()
 
 
-def test_a_batch_s_run_without_a_study_is_not_deleted(tmp_path):
+def test_a_batch_s_finished_run_without_a_study_is_deleted_with_its_money_kept(tmp_path):
+    """PR-02's full repair (1.0.2): a run its batch finished is deleted like any run, its money records kept."""
     root = tmp_path / "runs"
     folder = _ended(root)
     (root / "batches" / "b1").mkdir(parents=True)
     _batch_of(root, folder)
     plan = deletion.plan_run(root, folder)
-    assert plan.blocked and "the night's runs" in plan.blocked[0]
-    with pytest.raises(ValueError, match="lower the batch's total"):
-        deletion.delete_run(root, folder, plan)
-    assert folder.exists()
+    assert not plan.blocked
+    deletion.delete_run(root, folder, plan)
+    assert not folder.exists() and any((root / deletion.DELETED).glob("*/kept/**/paid.jsonl"))
 
 
 def test_a_run_begun_again_after_the_plan_keeps_its_folder(tmp_path, monkeypatch):
@@ -720,3 +751,341 @@ async def test_activity_refuses_to_delete_a_parent_while_its_child_s_calculation
     await user.should_see("its calculation still runs (processes 4246)")
     await user.should_not_see(marker="delete_confirm")
     assert parent.exists() and child.exists()
+
+
+@pytest.mark.parametrize("damage", ["regular", "truncated", "dangling_link", "directory"])
+@pytest.mark.parametrize("what", ["study", "run"])
+def test_a_money_record_that_cannot_be_kept_refuses_the_delete_and_stays(tmp_path, what, damage):
+    """PR-07: a paid ledger that is a link or a directory had been skipped by the keeping and removed with its study,
+    the only evidence of a legacy session's spending; now such a delete is refused and the record stays as it was. A
+    regular or truncated ledger is kept byte for byte."""
+    root = tmp_path / "runs"
+    if what == "study":
+        folder, _, _ = _tree(root)
+    else:
+        folder = _ended(root)
+    ledger = folder / "paid.jsonl"
+    ledger.unlink()
+    if damage == "regular":
+        ledger.write_text('{"state": "opened"}\n{"state": "settled", "cost": 0.4}\n')
+    elif damage == "truncated":
+        ledger.write_bytes(b'{"state": "opened"}\n{"state": "sett')
+    elif damage == "dangling_link":
+        ledger.symlink_to(tmp_path / "gone.jsonl")
+    else:
+        ledger.mkdir()
+        (ledger / "inside").write_text("x")
+    plan = deletion.plan_study if what == "study" else deletion.plan_run
+    remove = deletion.delete_study if what == "study" else deletion.delete_run
+    if damage in ("regular", "truncated"):
+        before = ledger.read_bytes()
+        remove(root, folder, plan(root, folder))
+        record, _ = _kept(root)
+        [kept] = [p for p in (record / "kept").rglob("paid.jsonl") if p.parent.name == folder.name]
+        assert kept.read_bytes() == before
+        return
+    with pytest.raises(ValueError, match="paid-call record paid.jsonl .* is not a regular file"):
+        plan(root, folder)
+    assert folder.is_dir() and (ledger.is_symlink() or ledger.is_dir())
+    assert not (root / deletion.DELETED).exists() or not any((root / deletion.DELETED).iterdir())
+
+
+def test_a_money_record_damaged_after_the_plan_refuses_the_delete_at_its_last_check(tmp_path, monkeypatch):
+    """PR-07: damaged after the confirmed plan, the record is refused when the plan is made again; damaged once the
+    folder is moved aside, it is found there, and the folder comes back whole."""
+    root = tmp_path / "runs"
+    folder = _ended(root)
+    plan = deletion.plan_run(root, folder)
+    (folder / "paid.jsonl").unlink()
+    (folder / "paid.jsonl").symlink_to(tmp_path / "gone.jsonl")
+    with pytest.raises(ValueError, match="not a regular file"):
+        deletion.delete_run(root, folder, plan)
+    (folder / "paid.jsonl").unlink()
+    (folder / "paid.jsonl").write_text('{"state": "opened"}\n')
+    plan = deletion.plan_run(root, folder)
+    block = deletion._block
+
+    def damaged(top):                                    # the moved tree's ledger replaced by a link meanwhile
+        block(top)
+        [moved] = list((root / ".adroit" / "deleting").glob("*/failed/paid.jsonl"))
+        moved.unlink()
+        moved.symlink_to(tmp_path / "gone.jsonl")
+    monkeypatch.setattr(deletion, "_block", damaged)
+    with pytest.raises(deletion.NothingDeleted, match="not a regular file"):
+        deletion.delete_run(root, folder, plan)
+    assert (folder / "job.json").is_file() and (folder / "paid.jsonl").is_symlink()
+
+
+@pytest.mark.parametrize("when", ["at_the_plan", "after_the_plan"])
+def test_a_model_behind_a_linked_models_folder_is_refused_and_kept(tmp_path, when):
+    """PR-08: only a linked model folder had been refused; behind a linked ``models`` folder the delete moved and
+    removed a folder outside the library. It is refused when planned, and again under the library's lock."""
+    root = tmp_path / "runs"
+    r = stored()
+    library = Catalog().root
+    plan = deletion.plan_model(root, r.model_id) if when == "after_the_plan" else None
+    elsewhere = tmp_path / "elsewhere"
+    (library / "models").rename(elsewhere)
+    (library / "models").symlink_to(elsewhere, target_is_directory=True)
+    with pytest.raises(ValueError, match="is a link; nothing was deleted"):
+        if plan is None:
+            deletion.plan_model(root, r.model_id)
+        else:
+            deletion.delete_model(root, r.model_id, plan)
+    assert (elsewhere / r.model_id / "revisions").is_dir() and Catalog().load(r.reference).model_id == r.model_id
+
+
+def test_an_ordinary_model_is_still_deleted(tmp_path):
+    root = tmp_path / "runs"
+    r = stored()
+    deletion.delete_model(root, r.model_id, deletion.plan_model(root, r.model_id))
+    assert not (Catalog().root / "models" / r.model_id).exists()
+
+
+def test_a_file_put_in_the_placeholder_s_place_after_its_check_survives(tmp_path, monkeypatch):
+    """PU-01: the cleanup had read the placeholder's bytes, then removed the path, so a file put there between the two
+    was removed. The placeholder is now claimed by one rename first; a file put at the old path meanwhile stays."""
+    root = tmp_path / "runs"
+    folder = _ended(root)
+    real = Path.read_bytes
+
+    def read_then_replace(self):
+        data = real(self)
+        if data == deletion.PLACEHOLDER and not folder.is_dir():
+            spare = folder.with_name("spare")
+            spare.write_bytes(b"someone else's file")
+            os.replace(spare, folder)                   # put in the placeholder's place, just after its check
+        return data
+    monkeypatch.setattr(Path, "read_bytes", read_then_replace)
+    deleted = deletion.delete_run(root, folder, deletion.plan_run(root, folder))
+    assert folder.is_file() and real(folder) == b"someone else's file"
+    assert deleted.set_aside == []
+
+
+def test_the_cleanup_removes_only_its_own_placeholder_and_names_what_it_cannot_put_back(tmp_path, monkeypatch):
+    top = tmp_path / "study"
+    deletion._block(top)
+    assert deletion._unblock(top) == "" and not top.exists()          # its own: removed
+    top.write_bytes(b"a new run's file")
+    assert deletion._unblock(top) == "" and top.read_bytes() == b"a new run's file"   # not its own: put back
+    assert [p.name for p in tmp_path.iterdir()] == ["study"]
+    real_link = os.link
+
+    def made_meanwhile(src, dst, **kw):                 # something made at the path while it was claimed
+        Path(dst).write_bytes(b"made meanwhile")
+        return real_link(src, dst, **kw)
+    monkeypatch.setattr(os, "link", made_meanwhile)
+    left = deletion._unblock(top)
+    assert left and Path(left).read_bytes() == b"a new run's file" and top.read_bytes() == b"made meanwhile"
+
+
+def _inside_any(path: str, folder: Path) -> bool:
+    p, f = Path(path).resolve(), folder.resolve()
+    return p == f or f in p.parents
+
+
+def _late_batch(root: Path, folder: Path) -> None:
+    """A draft request whose run's folder is ``folder``, for the real batch writer to start."""
+    from adroit.ui import batch
+    batch.add_to_draft(root, ["track1", "x.yaml", "--out", str(folder / "again")], folder, "the late batch")
+
+
+def test_a_batch_started_by_the_real_writer_after_the_plan_refuses_the_delete(tmp_path):
+    """MF-02: a batch naming the run, started through ``batch.start`` after the confirmed plan, refuses the delete."""
+    from types import SimpleNamespace
+    from adroit.ui import batch
+    root = tmp_path / "runs"
+    folder = _ended(root)
+    plan = deletion.plan_run(root, folder)
+    _late_batch(root, folder)
+    batch.start(root, "late", popen=lambda *a, **k: SimpleNamespace(pid=1))
+    with pytest.raises(ValueError, match="has still to run it or is running it"):
+        deletion.delete_run(root, folder, plan)
+    assert (folder / "paid.jsonl").is_file()
+
+
+@pytest.mark.parametrize("what", ["run", "study"])
+def test_no_batch_can_start_between_the_delete_s_last_plan_and_its_removal(tmp_path, monkeypatch, what):
+    """MF-02: the delete's batch check had been a snapshot: a batch started between its last plan and the removal read
+    its spending from a folder no longer there ($0.10 settled became $0.00). The batch writer now waits for the
+    delete: no batch exists while it removes, and the one started meanwhile is made after it."""
+    import threading
+    from types import SimpleNamespace
+    from adroit.ui import batch
+    root = tmp_path / "runs"
+    folder = _ended(root) if what == "run" else _tree(root)[0]
+    plan = (deletion.plan_run if what == "run" else deletion.plan_study)(root, folder)
+    _late_batch(root, folder)
+    refused: list[str] = []
+
+    def start() -> None:
+        try:
+            batch.start(root, "late", popen=lambda *a, **k: SimpleNamespace(pid=1))
+        except ValueError as error:                      # its only request taken out by the delete (B1-01)
+            refused.append(str(error))
+    started = threading.Thread(target=start)
+    block, during = deletion._block, []
+
+    def meanwhile(top):
+        block(top)
+        if not started.is_alive() and not during:
+            started.start()
+            started.join(1.5)
+            during.append((started.is_alive(), batch.listing(root)[0]))
+    monkeypatch.setattr(deletion, "_block", meanwhile)
+    deleted = (deletion.delete_run if what == "run" else deletion.delete_study)(root, folder, plan)
+    started.join(10)
+    [(waiting, batches)] = during
+    assert waiting and batches == []                     # the writer waited: no batch while the delete removed
+    # B1-01: the request naming the deleted run is taken out of the draft under the same lock, so the waiting writer,
+    # completed, makes no batch whose item would read the deleted run's spending as unknown; the record says so
+    assert not started.is_alive()
+    assert not any(_inside_any(item.folder, folder) for b in batch.listing(root)[0] for item in b.items)
+    assert deleted.batch_items == ["the late batch"] and batch.draft(root) == [] and len(refused) == 1
+
+
+def _foreign(tmp_path: Path) -> Path:
+    other = tmp_path / "another_run"
+    other.mkdir()
+    (other / "paid.jsonl").write_text('{"state": "settled", "cost": 0.1}\n')
+    (other / "job.json").write_text("{}")
+    return other
+
+
+@pytest.mark.parametrize("when", ["before_the_move", "after_the_move"])
+def test_a_folder_replaced_by_a_link_moves_nothing_from_what_it_leads_to(tmp_path, monkeypatch, when):
+    """MF-03: replaced by a link after the last plan, the moved link had been walked and another run's ledger moved
+    into this delete's ``kept/`` before the refusal. Now nothing is moved from what it leads to."""
+    root = tmp_path / "runs"
+    folder = _ended(root)
+    other = _foreign(tmp_path)
+    before = {p.name: p.read_bytes() for p in other.iterdir()}
+    plan = deletion.plan_run(root, folder)
+    real_rename, real_block = os.rename, deletion._block
+    if when == "before_the_move":
+        def swapped(src, dst, *a, **k):              # the chosen folder becomes a link just before it is moved
+            if Path(src) == folder.resolve() and not Path(src).is_symlink():
+                real_rename(src, tmp_path / "set_aside")
+                os.symlink(other, src)
+            return real_rename(src, dst, *a, **k)
+        monkeypatch.setattr(deletion.os, "rename", swapped)
+    else:
+        def swapped_after(top):                      # the moved folder becomes a link once moved aside
+            real_block(top)
+            [moved] = list((root / ".adroit" / "deleting").glob("*/failed"))
+            real_rename(moved, tmp_path / "set_aside")
+            os.symlink(other, moved)
+        monkeypatch.setattr(deletion, "_block", swapped_after)
+    with pytest.raises((deletion.NothingDeleted, deletion.DeleteStranded), match="replaced by a link"):
+        deletion.delete_run(root, folder, plan)
+    assert {p.name: p.read_bytes() for p in other.iterdir()} == before       # every foreign byte stays
+    assert not list(root.rglob("kept"))
+
+
+def test_an_old_confirmation_does_not_delete_a_new_run_made_at_the_same_path(tmp_path):
+    """MF-04: two windows on one run; the first deletes it; a new run (a new attempt) is made at the same path; the
+    second window's confirmation, whose title named the first, is refused and the new run kept."""
+    root = tmp_path / "runs"
+    folder = _ended(root)
+    first = deletion.plan_run(root, folder)
+    second = deletion.plan_run(root, folder)                 # a second window on the same run
+    assert first.identities and first.identities == second.identities
+    deletion.delete_run(root, folder, first)
+    again = _ended(root)                                     # a new run at the same path
+    assert again == folder and deletion.plan_run(root, folder).identities != second.identities
+    with pytest.raises(ValueError, match="a different run is at that place now"):
+        deletion.delete_run(root, folder, second)
+    assert (folder / "job.json").is_file() and (folder / "paid.jsonl").is_file()
+
+
+def test_a_study_without_an_attempt_is_bound_to_its_folder(tmp_path):
+    """MF-04's fallback: a study made at the same path again, with no job's attempt, is a new folder."""
+    root = tmp_path / "runs"
+    folder = Path(_study(root, "plain").folder)
+    plan = deletion.plan_study(root, folder)
+    assert list(plan.identities.values())[0].startswith("folder:")
+    moved = folder.with_name("plain_elsewhere")
+    folder.rename(moved)
+    folder.mkdir()
+    for f in moved.iterdir():
+        (folder / f.name).write_bytes(f.read_bytes()) if f.is_file() else None
+    with pytest.raises(ValueError, match="a different run is at that place now"):
+        deletion.delete_study(root, folder, plan)
+    assert folder.is_dir()
+
+
+@pytest.mark.parametrize("record, busy", [
+    ("null", "cannot be read"), ("[]", "cannot be read"), ("3", "cannot be read"), ('{"title": "half', "cannot be read"),
+    ("dead", ""), ("reused", ""), ("launching", "the run"), ("live", "the run")])
+def test_the_busy_check_reads_each_job_as_the_engine_does(tmp_path, record, busy):
+    """PT-04 (1.0.2): ``_busy`` had read job.json as plain JSON (null, a list or a number raised AttributeError, the
+    refusal unnamed), and a live process with another start time read as the run. It reads the engine's typed record
+    and its identity rule now; process 0 (being launched) is never probed and counts as running."""
+    folder = tmp_path / "run"
+    folder.mkdir()
+    if record in ("dead", "reused", "launching", "live"):
+        pid = {"dead": 2 ** 22 + 12345, "reused": os.getpid(), "launching": 0, "live": os.getpid()}[record]
+        started = engine.process_started(os.getpid()) if record == "live" else 1.0 if record == "reused" else 0.0
+        engine.save(engine.Job(title="the night's run", kind="track1", command=["track1", "x.yaml"],
+                               folder=str(folder), status="running", pid=pid, runner_started=started))
+    else:
+        (folder / "job.json").write_text(record)
+    found = deletion._busy([(folder, folder)], [])
+    assert (busy in found) if busy else found == "", found
+
+
+
+def test_a_draft_request_for_another_run_is_kept_by_a_delete(tmp_path):
+    """B1-01's control: a draft request whose run is elsewhere stays in the draft."""
+    from adroit.ui import batch
+    root = tmp_path / "runs"
+    folder, other = _ended(root), root / "elsewhere"
+    other.mkdir()
+    batch.add_to_draft(root, ["track1", "x.yaml", "--out", str(other / "out")], other, "another request")
+    deleted = deletion.delete_run(root, folder, deletion.plan_run(root, folder))
+    assert deleted.batch_items == [] and [x.title for x in batch.draft(root)] == ["another request"]
+
+
+def _ledger_bytes(folder: Path) -> bytes:
+    return (folder / "paid.jsonl").read_bytes()
+
+
+def test_a_delete_whose_record_cannot_be_written_puts_everything_back(tmp_path, monkeypatch):
+    """PU-03 (1.0.2): a failed receipt write after the move had left the placeholder at the old path; now nothing is
+    deleted and everything is back."""
+    root = tmp_path / "runs"
+    folder = _ended(root)
+    before = _ledger_bytes(folder)
+
+    def failing(record, deleted):
+        raise OSError("disk full (injected)")
+    monkeypatch.setattr(deletion, "_write", failing)
+    with pytest.raises(deletion.NothingDeleted, match="its record could not be written"):
+        deletion.delete_run(root, folder, deletion.plan_run(root, folder))
+    assert folder.is_dir() and _ledger_bytes(folder) == before
+
+
+@pytest.mark.parametrize("where", ["money", "placeholder"])
+def test_a_delete_stopped_part_way_records_what_is_where(tmp_path, monkeypatch, where):
+    """PU-03: a failed money move, or a failed placeholder removal, had left the placeholder (or a completed delete's
+    placeholder) with no record saying so. The state is recorded in INCOMPLETE.json and named; no byte is lost."""
+    root = tmp_path / "runs"
+    folder = _ended(root)
+    before = _ledger_bytes(folder)
+    if where == "money":
+        monkeypatch.setattr(deletion, "_keep_money", lambda *a, **k: (_ for _ in ()).throw(OSError("injected")))
+    else:
+        monkeypatch.setattr(deletion, "_unblock", lambda top: (_ for _ in ()).throw(OSError("injected")))
+    with pytest.raises(deletion.DeleteIncomplete, match="INCOMPLETE.json") as stopped:
+        deletion.delete_run(root, folder, deletion.plan_run(root, folder))
+    [record] = list((root / deletion.DELETED).iterdir())
+    state = json.loads((record / "INCOMPLETE.json").read_text())
+    [entry] = state["folders"]
+    assert entry["placeholder_left_at_original"] is True and "injected" in state["stopped_because"]
+    if where == "money":                               # stopped before anything was removed: still aside, whole
+        assert entry["still_aside"] is True and state["kept"] == []
+        assert (Path(entry["moved_aside_to"]) / "paid.jsonl").read_bytes() == before
+    else:                                              # removed, its money kept; only the placeholder left
+        assert entry["still_aside"] is False and "failed/paid.jsonl" in " ".join(state["kept"])
+        assert (record / "kept" / "failed" / "paid.jsonl").read_bytes() == before
+    assert str(record / "INCOMPLETE.json") in str(stopped.value)

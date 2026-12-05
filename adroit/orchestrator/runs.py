@@ -79,8 +79,13 @@ def unique_folder(parent: Path, stem: str) -> Path:
     raise FileExistsError(f"no free run folder for {stem} in {FOLDER_TRIES} tries")
 
 
+MAX_STEM = 255          # bytes in one path component (APFS, ext4); a default stem is ``slug``'s, one byte a character
+
+
 def _folder(folder: Path | None, default: str) -> Path:
-    path = folder or get_settings().runs_dir / default
+    """``folder``, or the runs folder's ``default``, cut to one path component's length where it is longer (the auditor's
+    OS-09: a 300-character study name had failed to create its folder; its title is kept whole in its record)."""
+    path = folder or get_settings().runs_dir / (default[:MAX_STEM].rstrip("_") if len(default) > MAX_STEM else default)
     path.mkdir(parents=True, exist_ok=True)
     return path
 
@@ -180,7 +185,7 @@ def signal(experiment: str, null_modules: list[str] | None = None, leaders: int 
            folder: Path | None = None, user_models: list | None = None, with_library: bool = False,
            unverified: bool = False, model_preferences: list | None = None,
            splittings_kev: list[float]|None=None,experimental_profile:str='',track1_results:list[str]|None=None,
-           eligibility_settings=None, halo=None, halos=None, search=None) -> tuple[Path, str]:
+           eligibility_settings=None, halo=None, halos=None, search=None, title: str = "") -> tuple[Path, str]:
     """Path 2 (DM6): fit a model space (the library's, or users' models; DM14) to a search's events,
     combine, rank and report; ``halo``: a fixed common benchmark (``halo_choice.FixedHalo``), else each search's own
     published halo; ``halos``: the halo models compared (``signal.compared``), the first the run the study shows;
@@ -203,9 +208,9 @@ def signal(experiment: str, null_modules: list[str] | None = None, leaders: int 
     if search is not None:
         from adroit.orchestrator import signal_search
         result = signal_search.run(result, search[1], search[0])
-    out = _folder(folder, f"signal_{slug(experiment)}")
+    out = _folder(folder, f"signal_{slug(title or experiment)}")
     report = path2.report(result)
-    report=_write(out, result, report, "signal", f"Signal best fits: {experiment}",
+    report=_write(out, result, report, "signal", title or f"Signal best fits: {experiment}",
            {"experiment": experiment, "user_models": [um.spec.name for um in request.user_models],
             "with_library": with_library}, evidence_context=evidence_context)
     return out, report
@@ -314,7 +319,7 @@ def idea(request, llm=None, folder: Path | None = None, name: str = "idea",
 
 def track1(request, folder: Path | None = None, name: str = "model", parent: Path | None = None,
            resume: bool = False, *, certify=None, published: dict | None = None, claim=None,
-           beside: dict | None = None) -> tuple[Path, str]:
+           beside: dict | None = None, title: str = "") -> tuple[Path, str]:
     """Track 1 (DM13): validity, the parameter scan, the verdict, the plots and the literature of one model
     (``certify``, ``published``, ``claim``, ``beside``: ``_write``'s). The folder is held (``durable.publishing``;
     ``claim``, its writer's own) from before the run writes anything into it, its checkpoint and its plots, to its
@@ -327,7 +332,7 @@ def track1(request, folder: Path | None = None, name: str = "model", parent: Pat
     from adroit.constraints.propagation import resolved
     from adroit.parameter_space import halo_region
     request = halo_region.resolved(resolved(request))  # the propagation model and the halo are part of the captured request
-    out = _folder(folder, f"track1_{slug(name)}")
+    out = _folder(folder, f"track1_{slug(title or name)}")
     from adroit.core.durable import publishing
     with publishing(out, claim) as owned:
         evidence_context = capture_request(request)
@@ -348,7 +353,7 @@ def track1(request, folder: Path | None = None, name: str = "model", parent: Pat
                     raise ValueError("Resume cannot change the study's original parent")
                 parent = restored
         report = t1.report(result)
-        report=_write(out, result, report, "track1", f"Track 1: {request.spec.name}", {"model": request.spec.name},
+        report=_write(out, result, report, "track1", title or f"Track 1: {request.spec.name}", {"model": request.spec.name},
                       parent=parent, evidence_context=evidence_context, certify=certify, published=published,
                       claim=owned, beside=beside)
     return out, report
@@ -388,19 +393,21 @@ def restored_dates(context: EvidenceContext, folder: Path, result, held) -> Evid
 
 
 def single_idea(request, folder: Path | None = None, parent: Path | None = None, *, certify=None,
-                published: dict | None = None, claim=None, beside: dict | None = None) -> tuple[Path, str]:
+                published: dict | None = None, claim=None, beside: dict | None = None,
+                resume: bool = False, title: str = "") -> tuple[Path, str]:
     """DM14: one user's model as the explanation of an anomaly (Track 2 for one idea, Track 1 around its fit;
     ``certify``, ``published``, ``claim``, ``beside``: ``_write``'s), the folder held from before its first file
     (``track1``'s; DF-01)."""
     from adroit.orchestrator import single_idea as si
     request = si.prepared(request)               # the request calculated and saved, captured before it (DG-04)
-    out = _folder(folder, f"single_idea_{slug(request.spec.name)}_{slug(request.experiment)[:40]}")
+    out = _folder(folder, f"single_idea_{slug(title)}" if title else
+                  f"single_idea_{slug(request.spec.name)}_{slug(request.experiment)[:40]}")
     evidence_context = capture_request(request)
     from adroit.core.durable import publishing
     with publishing(out, claim) as owned:
-        result = si.run(request, out, claim=owned)
+        result = si.run(request, out, claim=owned, resume=resume)   # resume: its plane's checkpoint (OB-05)
         report = si.report(result)
-        report=_write(out, result, report, "single_idea", f"{request.spec.name} for {request.experiment}",
+        report=_write(out, result, report, "single_idea", title or f"{request.spec.name} for {request.experiment}",
                {"experiment": request.experiment, "model": request.spec.name}, parent=parent,
                evidence_context=evidence_context, certify=certify, published=published, claim=owned, beside=beside)
     return out, report
@@ -410,15 +417,24 @@ def promote(parent: Path, which: list[str], options: dict | None = None, llm=Non
             parent_sha256: str = "") -> tuple[Path, str]:
     """DM14's recursion: candidates of a Path 2 run promoted to studies inside its folder (with ``parent_sha256``, only
     from that version of its result: ``promote.parent_result``)."""
+    folder, report, _ = promote_published(parent, which, options, llm, uv_models, parent_sha256)
+    return folder, report
+
+
+def promote_published(parent: Path, which: list[str], options: dict | None = None, llm=None, uv_models: int = 3,
+                      parent_sha256: str = "") -> tuple[Path, str, str]:
+    """``promote``, with the SHA-256 of the record its publication wrote (``build.publish`` writes ``content`` whole or
+    raises), for the job's pointer to name, never a digest of the file read afterwards (MF-11)."""
+    import hashlib
     from adroit.orchestrator import promote as rec
     result = rec.promote(parent, which, options, llm, uv_models, parent_sha256=parent_sha256)
     report = rec.report(result)
     from adroit.evidence.build import publish
     # Promotion itself performs no new point calculation; each child has its own captured context. Its record, the
     # evidence and the report of one serialization (``build.publish``: the auditor's CY recheck, CZ-02).
-    publish(promotion_record(parent, which), result.model_dump_json(indent=1).encode(), result,
-            lambda envelope: report, workflow="promotion")
-    return Path(parent), report
+    content = result.model_dump_json(indent=1).encode()
+    publish(promotion_record(parent, which), content, result, lambda envelope: report, workflow="promotion")
+    return Path(parent), report, hashlib.sha256(content).hexdigest()
 
 
 def promotion_record(parent: Path, which: list[str]) -> Path:

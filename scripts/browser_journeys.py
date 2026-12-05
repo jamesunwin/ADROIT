@@ -573,7 +573,10 @@ def _promotion(browser, root: Path, name: str, tables: bool) -> list[str]:
             why = judge_child(data, tables, POLICY)
             level = data["level"]
             # each child reached through the parent's own link, and the parent through the child's (CS-07)
-            follow(page, str(child.relative_to(bench.root / "runs")), "the parent's link to its child")
+            # both resolved: the children are listed by their resolved paths, and the bench's folder may be under
+            # a link (macOS's /var, the default temporary folder: the 1.0.2 release checks' promotion journeys)
+            follow(page, str(child.resolve().relative_to((bench.root / "runs").resolve())),
+                   "the parent's link to its child")
             page.wait_text(SHORT.get(level, level.upper()))
             report = page.text()
             from adroit.core.certificate import eos_band_assessed

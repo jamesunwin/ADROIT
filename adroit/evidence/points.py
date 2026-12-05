@@ -124,9 +124,10 @@ def _scan_rows(result, prefix: str = '') -> list[tuple[PointRow, object, object]
             kind = {'contour': 'thermal root', 'theory_band': 'theory-band point'}.get(c.kind, c.kind)
             by = experimental_exclusion(c)          # excluded by its comparisons, only its thermal claim open
             central = central_exclusion(c)           # excluded at the region's centre, not shown robust (2026-11-24)
+            allowed = central_allowance(c)           # allowed there, the halo qualifying it (OT-09)
             out.append((PointRow(point_id=f'{prefix}{name}:{j}', kind=kind + (' (combined mode)' if name == 'likelihood' else ''),
                                  coordinates=_coordinates(c.point), omega_h2=_finite(c.omega_h2),
-                                 status='excluded' if by else CENTRAL if central else STATUS.get(c.status, c.status),
+                                 status='excluded' if by else CENTRAL if central else allowed or STATUS.get(c.status, c.status),
                                  reason=(by or ([central] if central else []) or c.excluded_by or c.pending or [''])[0],
                                  subject_id=physical_identity(engine, c.point.model_dump(mode='json'))), c, scan))
         # the roots only a table has, each with its own certificate (the auditor's CO recheck, CR-02, 2026-10-26)
@@ -411,6 +412,15 @@ CENTRAL = 'excluded at the central SHM'      # a point's status where only the r
 def central_exclusion(saved) -> str:
     """``certification.central_exclusion`` of a saved point ("" for one without its fields)."""
     from adroit.parameter_space.certification import central_exclusion as words
+    return words(saved) if 'nominal_status' in getattr(type(saved), 'model_fields', {}) else ''
+
+
+CENTRAL_ALLOWED = ('allowed (halo-sensitive)', 'allowed (halo coverage incomplete)')     # OT-09's readings
+
+
+def central_allowance(saved) -> str:
+    """``certification.central_allowance`` of a saved point ("" for one without its fields)."""
+    from adroit.parameter_space.certification import central_allowance as words
     return words(saved) if 'nominal_status' in getattr(type(saved), 'model_fields', {}) else ''
 
 
