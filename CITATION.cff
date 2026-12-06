@@ -1,5 +1,5 @@
 cff-version: 1.2.0
-message: "If you use ADROIT, please cite it using the metadata below, together with the codes and data releases your results used (see the README)."
+message: "If you use ADROIT, please cite the paper below, together with the codes and data releases your results used (see the README)."
 type: software
 title: "ADROIT: the Agentic Dark matter Reinterpretation and Operator Inference Toolkit"
 abstract: >-
@@ -32,3 +32,17 @@ keywords:
   - reinterpretation
   - effective field theory
   - language-model agents
+preferred-citation:
+  type: article
+  title: "ADROIT: Agentic Dark matter Reinterpretation and Operator Inference Toolkit"
+  authors:
+    - family-names: Unwin
+      given-names: James
+  year: 2026
+  month: 11
+  journal: "arXiv preprint arXiv:2611.38197"
+  url: "https://arxiv.org/abs/2611.38197"
+  identifiers:
+    - type: other
+      value: "arXiv:2611.38197"
+      description: "The arXiv preprint"
