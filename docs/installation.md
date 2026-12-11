@@ -226,7 +226,7 @@ uv run adroit idea --text "a scalar singlet with a Z2 symmetry" --budget 0.25
 `--text` takes an idea in words, and needs `--budget` (dollars). The model
 builder proposes up to `--models` field contents (4 by default). ADROIT then
 builds each one's most general Lagrangian, audits it, and drops duplicates.
-The builder is `claude-opus-5-5` by default; `--model gpt-5.6-sol` uses OpenAI.
+The builder is `claude-opus-5-5` by default; `--model gpt-5.6-sol` or `--model gpt-6.2-astra` uses OpenAI.
 Before each request is sent, the command shows the model, the hard cap and the
 request's reserved cost. The run folder is `runs/idea_<name>/`, or `--out`. It
 holds the report and, for each valid model, a typed model file
@@ -241,6 +241,65 @@ Provider usage controls complement ADROIT's per-command budget. A plain
 `uv run adroit workbench`, typed-model calculations and offline tests need no API
 key or paid call. No account creation, key generation or paid test is performed
 by these written instructions.
+
+### Using your own ChatGPT plan instead of an API key
+
+If you have a ChatGPT plan and no OpenAI API account, ADROIT can have OpenAI's models run by **Codex**, OpenAI's own
+command-line tool, installed and signed in on your machine. You sign in to it yourself, with your own plan; ADROIT
+starts it for each request and reads its answer. ADROIT never sees, stores or forwards your sign-in, and offers no
+sign-in of its own. Anthropic's models are used with an API key.
+
+1. Install Codex, as its own documentation describes, and sign in to it: in a terminal (`codex login`), or with
+   the "Sign in to use your ChatGPT plan" button on the workbench's home page, which runs the same command and
+   opens Codex's sign-in in your browser. "Sign out of Codex" there, or `codex logout`, signs Codex out for
+   everything on your machine that uses it.
+2. Check what ADROIT finds, and send one small request through it:
+
+   ```bash
+   uv run adroit auth status
+   uv run adroit auth test --read-check
+   ```
+
+   `auth status` makes no request and shows no key or account. `auth test` uses a little of your plan's allowance;
+   with `--read-check` it also asks the model to read a file made for the check, and says whether it could.
+3. Start a command on your plan by naming the account before the command, or turn on "Use your ChatGPT plan for
+   OpenAI's models, through Codex" on the workbench's home page (shown once Codex is signed in), for the runs the
+   workbench starts from then on:
+
+   ```bash
+   uv run adroit --openai-account codex idea --text "a scalar singlet with a Z2 symmetry" --budget 1.00 --model gpt-6.2-astra
+   ```
+
+   `ADROIT_OPENAI_ACCOUNT=codex`, in the environment or in `.env`, does the same for every command. The default is
+   `api`, an API key.
+
+What to know:
+
+- **The budget still applies.** A request on your plan is counted against the command's `--budget` at the model's
+  API price, so a budget means the same amount of model use on either account. It is shown as plan usage and billed
+  to no API key; your plan's own limits apply as well. Codex adds its own instructions to every request (about
+  18,000 input tokens, mostly read from its cache), which the count includes: allow a larger budget than for the
+  same command on an API key.
+- **In the workbench, with the home page's switch on:** each paid form opens on GPT-6.2 Astra, and where every model a run asks is on your plan, its dollar budget is replaced by "I approve
+  this subscription usage". Such a run is given no API key, so it cannot spend on one; its use is still counted at
+  API prices, and it stops at $10 of that. Choose another model and the dollar budget is back. A form that sends
+  pages or images (a paper, a screenshot, figures) keeps its dollar budget and needs an API key.
+- **One answer can count for more than was reserved.** Codex takes no limit on the length of its answer, so a
+  long one can pass the amount ADROIT reserved for it. The run's budget then applies to what follows.
+- **Nothing switches by itself.** If your plan's limit is reached, the run stops and says so; resume it when the limit
+  resets. ADROIT never falls back to an API key, nor from a key to a plan.
+- **Models.** `gpt-6.2-astra` and `gpt-5.6-sol`.
+- **Text only.** A screenshot or a paper cannot be sent by this route; those steps need an API key.
+- **What Codex can read.** Codex is an agent: its model can run commands on your machine. ADROIT runs it in an
+  empty folder under a permission profile that lets those commands read the system's own files and the folders
+  that hold Codex's program (with everything else in those folders), and nothing else: not your home folder, your
+  projects, `.env` files, Codex's own sign-in or the shared temporary folders (`/tmp`, `/var/tmp`), and with no
+  network. Before any request ADROIT asks Codex to show that the profile holds, and does not use a Codex that
+  cannot. It also does not use a Codex whose program folder holds a `.env`, a sign-in or a key file (a copy
+  inside a project, say): install Codex in a folder of its own. Your Codex configuration and rules are not
+  loaded; your own Codex instructions file (`AGENTS.md`) still is.
+- **Terms.** You use your own plan under its own terms. OpenAI documents running Codex from other programs on a
+  ChatGPT sign-in.
 
 ## 8. Cite the complete calculation stack
 

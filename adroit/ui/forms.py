@@ -35,6 +35,17 @@ class BudgetCheck(StrictModel):
     approval: str = ""
 
 
+def check_plan(confirmed: bool, plan: str = "your plan") -> BudgetCheck:
+    """Whether a run on the person's own plan may start: their approval of its use, in place of a dollar budget
+    (the owner, 2026-12-10). Its use is still counted, at API prices, against the workbench's cap (``CAP_USD``),
+    which stops a run that would not end; and it is given no API key (``subscription.plan_only_environment``)."""
+    from adroit.agents.subscription import PLAN_APPROVAL
+    if not confirmed:
+        return BudgetCheck(ok=False, message=f"tick the box to approve this use of {plan}")
+    return BudgetCheck(ok=True, message=f"approved: use of {plan}, billed to no API key", amount=CAP_USD,
+                       approval=PLAN_APPROVAL)
+
+
 def check_budget(amount: float | None, confirmed: bool, cap: float = CAP_USD) -> BudgetCheck:
     """Whether a paid run may start."""
     if amount is None or amount <= 0:

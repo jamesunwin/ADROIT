@@ -347,10 +347,35 @@ def _no_project_credentials(request, monkeypatch):
     from adroit.core import config
     real = config.dotenv_file
     monkeypatch.setattr(config, "dotenv_file", lambda: {
-        k: v for k, v in real().items() if k not in config.PROVIDER_VARIABLES and not config.CREDENTIAL.search(k)})
+        k: v for k, v in real().items() if k not in config.PROVIDER_VARIABLES and not config.CREDENTIAL.search(k)
+        and not k.endswith("_ACCOUNT")})                          # nor an account choice of theirs (T3-07)
     settings = config.get_settings()
     monkeypatch.setattr(settings, "anthropic_api_key", SecretStr(""))
     monkeypatch.setattr(settings, "openai_api_key", SecretStr(""))
+    # nor an account the person running the tests chose for themselves (1.0.3, the auditor's T3 low finding: with
+    # ADROIT_OPENAI_ACCOUNT set, two tests had run against the developer's own tool): every test starts on API keys
+    for provider in ("anthropic", "openai"):
+        monkeypatch.setattr(settings, f"{provider}_account", "api")
+        monkeypatch.setenv(f"ADROIT_{provider.upper()}_ACCOUNT", "api")
+    # nor is the person's own Codex asked anything, or its sign-in started (1.0.3: the home page reads the tool's
+    # status when it opens, and has its sign-in button): to a test the tool is not installed, and a sign-in cannot
+    # be started. A test of the route stands in for the tool and takes the real functions back (each stand-in's
+    # ``real``; ``tests.agents.test_v103_subscription.Tools``).
+    from adroit.agents import subscription
+
+    def not_installed(route):
+        return subscription.Status(route)
+
+    def no_sign_in(command):
+        raise OSError("no sign-in is started by a test")
+
+    def no_sign_out(route):
+        raise AssertionError("a test signed the person's own tool out")
+    not_installed.real, no_sign_in.real, no_sign_out.real = (subscription.status, subscription._spawn,
+                                                             subscription.sign_out)
+    monkeypatch.setattr(subscription, "status", not_installed)
+    monkeypatch.setattr(subscription, "_spawn", no_sign_in)
+    monkeypatch.setattr(subscription, "sign_out", no_sign_out)
     yield
 
 

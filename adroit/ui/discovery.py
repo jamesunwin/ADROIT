@@ -86,7 +86,9 @@ def discovery_box(root: Path, reference: str, name: str) -> None:
                     '/constraints/discovery?' + urlencode({'session': row['session']}))
         model = model_select()
         figures = ui.checkbox(FIGURES).mark('figures')
-        check = budget_form('the most this discovery may spend in all ($)', models=(model,))
+        check = budget_form('the most this discovery may spend in all ($)', models=(model,),
+                            unless=lambda: bool(figures.value))            # pages as images need an API key
+        figures.on_value_change(check.refresh)
 
         def go() -> None:
             verdict = check()
@@ -107,27 +109,24 @@ def approval_option():
     """At a model's approval: the opt-in that starts discovery as its own job once the model is saved (its consent:
     the scope, the language model and a separate cap). Returns ``start(root, reference, name)``, which gives the job
     or None when not opted in."""
-    from adroit.ui import forms
-    from adroit.ui.pages import auto_tick, model_select
+    from adroit.ui.pages import budget_form, model_select
     with ui.expansion('Then find relevant limits for this model (optional, paid)').classes('w-full'):
         ui.label(SCOPE).classes('text-sm text-gray-600')
         wanted = ui.checkbox('Start constraint discovery after saving')
         model = model_select()
         figures = ui.checkbox(FIGURES)
-        with ui.row().classes('items-center gap-3'):
-            amount = ui.number('the most it may spend in all ($)', value=1.0, min=0.0, max=forms.CAP_USD, step=0.5)
-            confirm = ui.checkbox('I approve this spend')
-            how = auto_tick(confirm, (model,))
+        check = budget_form('the most it may spend in all ($)', models=(model,), mark='then_discover',
+                            unless=lambda: bool(figures.value))            # pages as images need an API key
+        figures.on_value_change(check.refresh)
 
     def start(root: Path, reference: str, name: str):
         if not wanted.value:
             return None
-        approval = how()             # first: a box the setting ticked, unticked if it no longer applies (PR-03)
-        verdict = forms.check_budget(amount.value, confirm.value)
+        verdict = check()            # a box the setting ticked is unticked there if it no longer applies (PR-03)
         if not verdict.ok:
             ui.notify(f'the model is saved; discovery did not start: {verdict.message}')
             return None
-        return launch(root, reference, name, verdict.amount, model.value, figures.value, approval)
+        return launch(root, reference, name, verdict.amount, model.value, figures.value, verdict.approval)
     return start
 
 
@@ -203,7 +202,7 @@ def session_page(root: Path, session: str) -> None:
             ui.badge(f"{name}: {row['status']}", color='green' if row['status'] == 'done' else 'orange')
     _overview(view)
     _actions(service, session, view)
-    _fetch_panel(root, session, view)
+    _fetch_panel(root, session, view, service)
     _proceed_panel(service, session, view)
     with ui.expansion('Gaps and decisions').classes('w-full').mark('gaps'):
         for gap in view['gaps'] or ['none recorded']:
@@ -281,9 +280,17 @@ def _actions(service, session: str, view: dict):
     return researcher
 
 
-def _fetch_panel(root: Path, session: str, view: dict) -> None:
+def _fetch_panel(root: Path, session: str, view: dict, service=None) -> None:
     """Fetch and draft what remains: resume the survey within its approved cap (the papers from arXiv and HEPData, the
-    drafts by the experimental library's assisted extraction, which is paid)."""
+    drafts by the experimental library's assisted extraction, which is paid). A survey whose use was approved for
+    the person's plan only (its budget session's ``approval``) is resumed as that: by the plan's approval, never a
+    dollar one of its count's cap, on the plan only, and its job given no API key (the auditor's W1-01, 2026-12-10)."""
+    from adroit.agents import subscription
+    try:
+        opened = service.budgets.session(session) if service is not None else None
+    except (ValueError, OSError):
+        opened = None
+    on_plan = opened is not None and opened.approval == subscription.PLAN_APPROVAL
     remaining = [c for c in view['candidates'] if c['category'] == 'missing_supported' and not c['draft']
                  and c['acquisition']['status'] not in ('retrieved', 'failed')]
     unfinished = [k for k, row in view['state'].items() if row.get('status') != 'done']
@@ -296,20 +303,29 @@ def _fetch_panel(root: Path, session: str, view: dict) -> None:
         ui.label(f"{len(remaining)} result(s) ADROIT can add are not yet fetched or drafted"
                  + (f"; stages not finished: {', '.join(unfinished)}" if unfinished else '') +
                  ". Resuming fetches their papers (arXiv, HEPData) and drafts their records with the language model "
-                 f"(paid), within this survey's approved ${cap:g} cap"
+                 + ("on your own plan, as this survey's use was approved: billed to no API key, its use counted at "
+                    f"API prices up to ${cap:g}" if on_plan else f"(paid), within this survey's approved ${cap:g} cap")
                  + (f" (${budget['remaining']:.4f} left)" if 'remaining' in budget else '') + '.').classes('text-sm')
-        confirm = ui.checkbox(f"I approve resuming within this survey's ${cap:g} cap").mark('approve_resume')
+        tool = subscription.offered('openai')
+        confirm = ui.checkbox("I approve resuming this subscription usage"
+                              + (f" ({tool.plan}, through {tool.name})" if tool else '') if on_plan else
+                              f"I approve resuming within this survey's ${cap:g} cap").mark('approve_resume')
 
         def resume() -> None:
             if not confirm.value:
                 ui.notify('approve the resumption first')
+                return
+            if on_plan and not subscription.on_plan(opened.model):
+                ui.notify("this survey's use was approved for your own plan only: turn the plan on (the home page) "
+                          'to resume it. Nothing was started')
                 return
             from adroit.ui import engine, forms
             from adroit.ui.pages import rel
             folder = forms.new_folder(root, 'discovery', view['domain']['name'])
             try:
                 job = engine.launch(['constraints', 'resume', session, '--budget', f'{cap:g}', '--out', str(folder)],
-                                    folder, f"Fetch and draft limits: {view['domain']['name']}", confirmed_budget=cap)
+                                    folder, f"Fetch and draft limits: {view['domain']['name']}", confirmed_budget=cap,
+                                    approval=subscription.PLAN_APPROVAL if on_plan else '')
             except (ValueError, OSError) as error:
                 ui.notify(str(error))
                 return

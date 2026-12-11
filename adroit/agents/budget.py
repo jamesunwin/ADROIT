@@ -76,14 +76,16 @@ class BudgetAccount:
             self.reservations[key] = (provider, cost)
             return key
 
-    def settle(self, key: str, actual: float) -> None:
-        """Replace a reservation with billed usage; never discard a paid answer."""
+    def settle(self, key: str, actual: float, *, freeze: bool = True) -> None:
+        """Replace a reservation with billed usage; never discard a paid answer. A bill above its bound freezes its
+        provider (a price it was bounded by no longer holds), except where ``freeze`` is False: a request on a plan's
+        tool, whose answer no limit bounds (``llm.BudgetedLLMClient.request``; T3-03)."""
         if not math.isfinite(actual) or actual < 0:
             raise ValueError("Billed usage must be finite and nonnegative")
         with self._lock:
             provider, bound = self.reservations.pop(key)
             self.spent[provider] = self.spent.get(provider, 0) + actual
-            if actual > bound:
+            if actual > bound and freeze:
                 self.provider_caps[provider] = self.spent[provider]
 
     def release(self, key: str) -> None:
@@ -118,6 +120,7 @@ class LedgerRequest(StrictModel):
     state: str = 'open'              # open, settled or uncertain
     cost_usd: float | None = None
     bound_exceeded: bool = False     # its settled cost exceeded its bound: the provider is frozen there
+    route: str = ''                  # "" an API key; else the person's own plan's tool (``subscription``: OR-05)
     settled_line: int | None = None  # the journal line that settled it (the provider caps follow settlement order)
 
 
@@ -394,7 +397,8 @@ def _journal_event(row: object, found: dict[str, LedgerRequest], number: int) ->
         if key in found or not isinstance(row.get('provider'), str):
             raise ValueError(f'paid ledger line {number}: a request reserved twice, or without its provider')
         found[key] = LedgerRequest(request_id=key, provider=row['provider'], model=str(row.get('model', '')),
-                                   reserved_usd=_amount(row, 'reserved_usd', number))
+                                   reserved_usd=_amount(row, 'reserved_usd', number),
+                                   route=row['route'] if isinstance(row.get('route'), str) else '')
         return
     if key not in found or found[key].state == 'settled':
         raise ValueError(f'paid ledger line {number}: a {state} entry for a request '

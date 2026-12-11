@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.3
+
+An update to 1.0.2: OpenAI's GPT-6.2 Astra as a primary and a checking model; GPT-5.6 Sol's current price and OpenAI's
+cache writes in the cost caps; and OpenAI's requests on your own ChatGPT plan instead of an API key, through your own
+signed-in Codex, from the command line or the workbench's home page. What was updated is listed in
+[`docs/release_notes_v1.0.3.md`](docs/release_notes_v1.0.3.md). The paper is
+[arXiv:2611.38197](https://arxiv.org/abs/2611.38197).
+
 ## 1.0.2
 
 An update to 1.0.1: corrections to the relic and constraint calculations for user-built models and to the

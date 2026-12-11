@@ -51,7 +51,11 @@ class Rehearsal:
         """Record the request's reservation; return ``response_model``'s empty reply."""
         request, _, _ = self._client.request_for(system, messages, response_model, images, model=model,
                                                  max_tokens=max_tokens)
-        self.requests.append((actor, reservation(self.provider, request)))
+        # on the account the real run would use: a plan's tool adds to each request's bound (the auditor's T3 low
+        # finding, 2026-12-09: a rehearsal had shown the API route's bound for a run on a plan, $0.24 a request low)
+        from adroit.agents.subscription import API, route_for
+        route = route_for(self.provider)
+        self.requests.append((actor, reservation(self.provider, request, "" if route == API else route)))
         try:
             return response_model.model_validate({})
         except ValueError as error:

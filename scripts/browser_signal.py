@@ -56,9 +56,14 @@ def seed() -> None:
     _signal(root, False)
     failed = root / "a_failed_run"
     failed.mkdir(parents=True)
+    from datetime import datetime, timedelta
+
     from adroit.ui import engine
+    # ended an hour ago: the menu counts a failure of the last week only (``recovery.RECENT``). A fixed date here
+    # (2026-11-29) passed 1.0.2's checks on 2026-12-05 and failed 1.0.3's on 2026-12-11 (RC-08)
+    ended = (datetime.now() - timedelta(hours=1)).isoformat(timespec="seconds")
     engine.save(engine.Job(title="a failed run", kind="track1", command=["track1", "missing.yaml"], folder=str(failed),
-                           status="failed", returncode=1, finished="2026-11-29T10:00:00"))
+                           status="failed", returncode=1, finished=ended))
 
 
 def _central(root: Path) -> None:

@@ -4,7 +4,8 @@ Both the budget/cost accounting in :mod:`adroit.agents.llm` and the read-only
 dashboard chart import from here, so a price change lands everywhere at once.
 This module is deliberately SDK-free (core must never import the provider SDK).
 
-List prices checked against provider documentation on 2026-10-05.
+List prices checked against provider documentation on 2026-10-05; OpenAI's again on 2026-12-09 (1.0.3, OD-01):
+GPT-5.6 Sol's had risen since, and OpenAI now bills a cache-write rate by default (``cache_write_multipliers``).
 Anthropic retained Sonnet 5's $2/$10 per MTok as its standard rate.
 """
 
@@ -15,9 +16,13 @@ import re
 # model id -> (USD per input token, USD per output token)
 TOKEN_PRICES: dict[str, tuple[float, float]] = {
     # DM8's two models: the owner's figures from the providers' pricing pages, 2026-10-01.
-    # gpt-5.6-sol at its standard tier; the page's second tier ($8 input) is not used for short prompts.
     "claude-opus-5-5": (4.0e-6, 20.0e-6),
-    "gpt-5.6-sol": (4.0e-6, 20.0e-6),
+    # OpenAI's models at their standard, short-context tier (developers.openai.com/api/docs/pricing, read 2026-12-09):
+    # gpt-5.6-sol $5 / $30 per MTok ($4 / $20 on 2026-10-01: until 1.0.3 its requests were reserved and reported at
+    # that), gpt-6.2-astra $8 / $40 (OD-01). Above 272K input tokens the whole request is repriced (2x input, 1.5x
+    # output): no request reaches it, a request that might being refused before dispatch (``llm.reservation``).
+    "gpt-5.6-sol": (5.0e-6, 30.0e-6),
+    "gpt-6.2-astra": (8.0e-6, 40.0e-6),
     "claude-sonnet-5": (2.0e-6, 10.0e-6),
     "claude-opus-4-8": (5.0e-6, 25.0e-6),
     # the record check's default model (CHECKER_MODELS): Anthropic's pricing page, checked 2026-11-18 ($10 / $50 per
@@ -41,8 +46,23 @@ CACHE_WRITE_1H_MULT = 2.0
 CACHE_READ_PRICES: dict[str, float] = {
     "claude-fable-5-1": 0.25e-6,
     "claude-opus-5-5": 0.20e-6,
-    "gpt-5.6-sol": 0.40e-6,
+    "gpt-5.6-sol": 0.50e-6,
+    "gpt-6.2-astra": 0.40e-6,
 }
+
+# OpenAI's cache writes (GPT-5.6 and later, on by default: developers.openai.com/api/docs/guides/prompt-caching, read
+# 2026-12-09): a prefix written to the 30-minute cache, the default, bills at 1.25 × input; to the 12-hour cache,
+# which ADROIT never asks for, at 2.5 ×. Not an added fee: each input token bills at one of the three rates.
+OPENAI_CACHE_WRITE_MULT = 1.25
+OPENAI_CACHE_WRITE_LONG_MULT = 2.5
+
+
+def cache_write_multipliers(model: str | None) -> tuple[float, float]:
+    """(the short-lived, the long-lived) cache-write price as a multiple of the model's input price: Anthropic's
+    5-minute and 1-hour writes, OpenAI's 30-minute and 12-hour ones."""
+    if model and model.startswith("gpt-"):
+        return OPENAI_CACHE_WRITE_MULT, OPENAI_CACHE_WRITE_LONG_MULT
+    return CACHE_WRITE_MULT, CACHE_WRITE_1H_MULT
 
 
 def price_per_token(model: str | None) -> tuple[float, float]:
@@ -107,11 +127,14 @@ def min_cacheable_tokens(model: str | None) -> int:
 
 # The primary paid models a researcher can choose (the CLI's --model and the workbench's menu); each must be
 # priced above. Add a model here, with its price, to offer it.
-PRIMARY_MODELS = {"claude-opus-5-5": "Claude Opus 5.5 (Anthropic)", "gpt-5.6-sol": "GPT-5.6 Sol (OpenAI)"}
+PRIMARY_MODELS = {"claude-opus-5-5": "Claude Opus 5.5 (Anthropic)", "gpt-5.6-sol": "GPT-5.6 Sol (OpenAI)",
+                  "gpt-6.2-astra": "GPT-6.2 Astra (OpenAI)"}
 DEFAULT_PRIMARY = "claude-opus-5-5"
 # The models that may check a user-added record instead of a person (the owner, 2026-11-18,
-# the post-review changes item 2): Claude Fable 5.1 by default, which never drafts a record, or GPT-5.6 Sol.
-CHECKER_MODELS = {"claude-fable-5-1": "Claude Fable 5.1 (Anthropic)", "gpt-5.6-sol": "GPT-5.6 Sol (OpenAI)"}
+# the post-review changes item 2): Claude Fable 5.1 by default, which never drafts a record, GPT-5.6 Sol, or
+# GPT-6.2 Astra (the owner, 2026-12-09: OD-01).
+CHECKER_MODELS = {"claude-fable-5-1": "Claude Fable 5.1 (Anthropic)", "gpt-5.6-sol": "GPT-5.6 Sol (OpenAI)",
+                  "gpt-6.2-astra": "GPT-6.2 Astra (OpenAI)"}
 DEFAULT_CHECKER = "claude-fable-5-1"
 
 

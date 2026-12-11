@@ -536,7 +536,10 @@ class Discovery:
         reference, spec = self.resolve(model)
         if options.vision and options.model.startswith('gpt-'):
             raise ValueError('reading figures (--vision) needs an Anthropic model')
-        budget = self.budgets.start(options.budget, options.model)
+        from adroit.agents.subscription import run_approval
+        # a survey whose use was approved for the person's plan only keeps that with its budget, for its resumes
+        # (the auditor's W1-01, 2026-12-10: a resume had asked a dollar approval of the plan's count, and run on keys)
+        budget = self.budgets.start(options.budget, options.model, approval=run_approval())
         s = Session(session_id=budget.session_id, created_at=utc_now(), model_reference=reference, spec=spec,
                     domain=summary(spec, reference, options.domain), options=options)
         s.integrity_sha256 = content_hash(s.model_dump(mode='json', exclude={'integrity_sha256'}))

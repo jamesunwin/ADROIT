@@ -62,8 +62,13 @@ def _start(root: Path, kind: str, title: str, inputs: dict[str, str], build, bud
 def batch_switch() -> None:
     """The page's "Add to the batch" switch: on, a request joins the batch draft instead of starting (``batch``)."""
     app.storage.client["batch"] = False
-    ui.switch("Add to the batch instead of running now", value=False,
-              on_change=lambda e: app.storage.client.__setitem__("batch", bool(e.value))).props("dense") \
+
+    def changed(event) -> None:
+        app.storage.client["batch"] = bool(event.value)
+        from adroit.ui.pages import BUDGET_FORMS
+        for refresh in BUDGET_FORMS.get(ui.context.client.id, ()):    # a batch's runs take a dollar budget (W1-03)
+            refresh()
+    ui.switch("Add to the batch instead of running now", value=False, on_change=changed).props("dense") \
         .mark("batch_switch")
 
 

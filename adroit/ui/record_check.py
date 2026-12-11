@@ -58,7 +58,9 @@ def model_check_tools(root: Path, catalog, revision, item) -> None:
                          if made_by and made_by == checker.value else "")
         checker.on_value_change(warn)
         warn()
-        gate = budget_form("the most the check and its re-readings may spend in all ($)", models=(checker,))
+        from adroit.core.pricing import DEFAULT_PRIMARY
+        gate = budget_form("the most the check and its re-readings may spend in all ($)", models=(checker,),
+                           also=(DEFAULT_PRIMARY,))                # its re-readings' model (RecordChecker.start)
         consent = ui.checkbox(CONSENT).mark("model_check_consent")
 
         def start() -> None:
@@ -125,7 +127,9 @@ def _ways_on(root: Path, catalog, outcome, run) -> None:
         from adroit.core.pricing import CHECKER_MODELS, DEFAULT_CHECKER
         # the earlier check's model chosen, the system's default kept apart: only Fable's spend is auto-approved (PR-01)
         checker = model_select("the checking model", CHECKER_MODELS, run.model, default=DEFAULT_CHECKER)
-        gate = budget_form("the most it may spend in all ($)", models=(checker,))
+        from adroit.core.pricing import DEFAULT_PRIMARY
+        gate = budget_form("the most it may spend in all ($)", models=(checker,),
+                           also=(run.reanalysis_model or DEFAULT_PRIMARY,))
 
         def go() -> None:
             from adroit.orchestrator.record_check import RecordChecker

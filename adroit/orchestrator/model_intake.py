@@ -421,7 +421,7 @@ class Intake:
         spent,frozen={},{}
         for r in sorted((r for r in requests.values() if r.state=='settled'),key=lambda r:r.settled_line):
             spent[r.provider]=spent.get(r.provider,0)+r.cost_usd
-            if r.bound_exceeded:
+            if r.bound_exceeded and not r.route:        # a plan request's overrun freezes nothing (T3-03)
                 frozen[r.provider]=spent[r.provider]
         account.spent=spent
         account.reservations={k:(r.provider,r.reserved_usd) for k,r in requests.items() if r.state!='settled'}
@@ -459,7 +459,11 @@ class Intake:
         a=self._account(s,requests)
         paid=sum(a.spent.values())
         pending=sum(v for _,v in a.reservations.values())
-        return {'cap':s.budget,'spent':paid,'reserved_uncertain':pending,'remaining':max(0,s.budget-paid-pending)}
+        # 'plan', only where some of its requests ran on the person's own plan (their ledger lines' route; T3-06):
+        # a session with none has the status it always had
+        plan={'plan':True} if any(getattr(r,'route','') for r in requests.values()) else {}
+        return {'cap':s.budget,'spent':paid,'reserved_uncertain':pending,'remaining':max(0,s.budget-paid-pending),
+                **plan}
     def step(self,session_id,kind,text='',*,parent_step='',candidate=0,source:Path|None=None,llm=None,models=2,source_name=''):
         """One intake step: a typed model or field content is read directly ($0); an idea, TeX, screenshot or
         refinement is interpreted by the language model under the session budget."""
@@ -536,6 +540,12 @@ class Intake:
             from adroit.agents.llm import OpenAIClient
             if image and not s.model.startswith('claude-'):
                 raise ValueError('this screenshot workflow requires Anthropic vision')
+            from adroit.agents import subscription
+            if s.approval==subscription.PLAN_APPROVAL and not subscription.on_plan(s.model):
+                # approved for the person's plan only, no dollar amount: never asked on an API key (1.0.3)
+                raise ValueError("this session's use was approved for your own plan only, and its model would now be "
+                                 'asked on an API key: turn the plan back on, or start a session with a dollar budget. '
+                                 'Nothing was sent')
             client=OpenAIClient if s.model.startswith('gpt-') else LLMClient
             llm=BudgetedLLMClient(client(model=s.model,max_tokens=8192),account=account,
                                   ledger_path=self.folder(session_id)/'paid.jsonl')

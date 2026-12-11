@@ -129,6 +129,7 @@ class RequestFact(StrictModel):
     state: str
     settled_usd: float = 0.0
     reserved_usd: float = 0.0
+    route: str = ""                          # "" an API key; else the person's own plan's tool (OR-05)
 
 
 class Cost(StrictModel):
@@ -519,8 +520,26 @@ def _cross_checked(c: Cost, r: RunRecords, running: bool, base: str, against_sto
 def _facts(requests: dict, key: str) -> dict[str, RequestFact]:
     """A ledger's requests as identifiable facts, each keyed by its ledger (``key``) and identifier."""
     return {f"{key}#{rid}": RequestFact(state=r.state, settled_usd=(r.cost_usd or 0.0) if r.state == "settled" else 0.0,
-                                        reserved_usd=r.reserved_usd if r.state != "settled" else 0.0)
+                                        reserved_usd=r.reserved_usd if r.state != "settled" else 0.0,
+                                        route=getattr(r, "route", "") or "")
             for rid, r in requests.items()}
+
+
+# beside a session's spending, where some of it is plan usage (the auditor's T3 low finding, 2026-12-09)
+PLAN_SUFFIX = " (some or all of it plan usage, counted at the model's API price and billed to no API key)"
+
+
+def plan_words(c: Cost) -> str:
+    """What of a cost is plan usage, in words, or "" (OR-05, 1.0.3): its requests that ran on the person's own plan,
+    through the provider's own tool, are counted in its figures at the model's API price, so that a cap means the
+    same on either route, and are billed to no API key. Said wherever the figures are (``run_line``)."""
+    from adroit.agents.subscription import route_words
+    routes = [r.route for r in c.requests.values() if r.route]
+    if not routes:
+        return ""
+    names = "; ".join(dict.fromkeys(route_words(r) or r for r in routes))
+    some = "every request" if len(routes) == len(c.requests) else f"{len(routes)} of its {len(c.requests)} requests"
+    return (f"{some} ran on {names}: counted here at the model's API price, and billed to no API key")
 
 
 def job_ledger_cost(folder: Path, job, budget: float, expected: str = "") -> Cost:
@@ -912,6 +931,7 @@ def short_line(c: Cost) -> str:
     if c.scope == "session":
         own = "" if c.own_usd is None else f"; this run's own {_own_words(c, short=True)}"
         text += f" (its whole session{own})"
+    text += " · plan usage, at API prices" if plan_words(c) else ""
     return text + (" · records incomplete" if c.damaged or c.conflicts or c.note and c.run_usd is not None else "")
 
 
@@ -954,6 +974,8 @@ def run_line(c: Cost) -> str:
         run += f"; {c.committed_source or 'its budget-stop record'} shows up to {usd(c.run_committed_usd)} committed in all"
     if c.scope == "session" and c.own_usd is not None:
         run += f"; this run's own requests: {_own_words(c)}"
+    if plan := plan_words(c):
+        run += f"; {plan}"
     return run + (f" ({c.note})" if c.note else "")
 
 
@@ -972,7 +994,8 @@ def cost_lines(c: Cost) -> list[str]:
     lines = [run_line(c)]
     if c.session_id and c.session_spent_usd is not None:
         lines.append("Session total so far: " + session_text(c.session_spent_usd, c.session_cap_usd or 0.0,
-                                                             c.session_reserved_usd, c.session_remaining_usd))
+                                                             c.session_reserved_usd, c.session_remaining_usd)
+                     + (PLAN_SUFFIX if plan_words(c) else ""))
     elif c.session_id or c.scope == "session":         # a session not established is named so (DL-04)
         lines.append(f"Session total: {NOT_AVAILABLE}")
     elif c.budget_usd:
@@ -995,9 +1018,11 @@ def session_text(spent: float, cap: float, reserved: float, remaining: float | N
 
 
 def status_text(status: dict) -> str:
-    """``session_text`` of a session's ``budget_status``."""
+    """``session_text`` of a session's ``budget_status``, saying where some of it is plan usage (its ``plan``: the
+    auditor's T3-06, 2026-12-09: the libraries' and discovery's session lines had shown plan usage as money spent)."""
     return session_text(float(status["spent"]), float(status["cap"]), float(status["reserved_uncertain"]),
-                        float(status["remaining"]) if "remaining" in status else None)
+                        float(status["remaining"]) if "remaining" in status else None) + (
+        PLAN_SUFFIX if status.get("plan") else "")
 
 
 def session_money(budgets, session: str) -> str:

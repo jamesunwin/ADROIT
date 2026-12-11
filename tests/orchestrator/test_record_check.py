@@ -52,7 +52,8 @@ def drafted(tmp_path):
 
 
 def test_fable_is_priced_and_the_default_checker():
-    assert DEFAULT_CHECKER == "claude-fable-5-1" and set(CHECKER_MODELS) == {"claude-fable-5-1", "gpt-5.6-sol"}
+    assert DEFAULT_CHECKER == "claude-fable-5-1"
+    assert set(CHECKER_MODELS) == {"claude-fable-5-1", "gpt-5.6-sol", "gpt-6.2-astra"}        # OD-01 (1.0.3)
     assert bounded_price("claude-fable-5-1") == (10.0e-6, 50.0e-6)
 
 

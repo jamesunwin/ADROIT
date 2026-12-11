@@ -111,11 +111,144 @@ app.add_typer(fog_app,name='fog')
 app.add_typer(ledger_app,name='ledger')
 
 
+ACCOUNT_HELP = ("the account OpenAI's model requests are made on: `api`, an API key (the default), or `codex`, your "
+                "own ChatGPT plan through the provider's own tool, installed and signed in on this machine (see "
+                "`adroit auth status`)")
+
+
 @app.callback()
-def _usage(ctx: typer.Context) -> None:
+def _usage(ctx: typer.Context,
+           openai_account: str = typer.Option("", "--openai-account", help=ACCOUNT_HELP)) -> None:
     # the usability sessions' opt-in command log (ADROIT_USAGE_LOG; off by default): a command's name and time only
     from adroit.evaluation import usage_log
     usage_log.begin(ctx)
+    _accounts(openai=openai_account)
+
+
+def _accounts(**chosen: str) -> None:
+    """Take each provider's account given on the command line (OR-05, 1.0.3): into this process's settings, and its
+    environment, so that a run this command starts makes its requests on the same account. One that names neither an
+    API key nor the provider's offered tool is refused here."""
+    import os
+    from adroit.agents import subscription
+    for provider, value in chosen.items():
+        if not value:
+            continue
+        setattr(get_settings(), f"{provider}_account", value.strip().lower())
+        try:
+            subscription.route_for(provider)
+        except ValueError as error:
+            raise typer.BadParameter(str(error)) from None
+        os.environ[f"ADROIT_{provider.upper()}_ACCOUNT"] = value.strip().lower()
+
+
+auth_app = typer.Typer(pretty_exceptions_show_locals=False, add_completion=False,
+                       help="the accounts model requests are made on: an API key, or your own plan through the "
+                            "provider's own tool")
+app.add_typer(auth_app, name="auth")
+
+
+@auth_app.command("status")
+def auth_status() -> None:
+    """Each provider's account in use, and whether a plan's tool is installed and signed in. $0: no model request is
+    made, and no key or sign-in is read or shown."""
+    from adroit.agents import subscription
+    settings = get_settings()
+    tools = []
+    for provider, name in (("anthropic", "Anthropic"), ("openai", "OpenAI")):
+        try:
+            route = subscription.route_for(provider)
+        except ValueError as error:
+            raise typer.BadParameter(str(error)) from None
+        key = getattr(settings, f"{provider}_api_key").get_secret_value()
+        tool = subscription.offered(provider)
+        using = "an API key" if route == subscription.API else subscription.route_words(route)
+        typer.echo(f"{name}: requests are made on {using}")
+        typer.echo(f"  API key: {'set' if key else 'not set'}")
+        if tool is not None:
+            typer.echo(f"  {subscription.status(tool.key).words()}")
+            tools.append(tool)
+    for tool in tools:
+        typer.echo(f"To use {tool.plan}: sign in to {tool.name} in a terminal (`{tool.sign_in}`), then start a "
+                   f"command with --{tool.provider}-account {tool.key} (or set ADROIT_{tool.provider.upper()}_ACCOUNT). "
+                   "A plan request is counted against the run's cap at the model's API price and billed to no API "
+                   f"key; ADROIT never switches account by itself. `adroit auth test {tool.provider}` sends one "
+                   "small request through the plan to check it.")
+
+
+TEST_CAP_USD = 0.50          # the most `adroit auth test` may count, at the model's API price
+TEST_MODELS = {"openai": "gpt-6.2-astra", "anthropic": "claude-opus-5-5"}
+
+
+@auth_app.command("test")
+def auth_test(provider: str = typer.Argument("openai", help="the provider whose plan to check: openai"),
+              model: str = typer.Option("", "--model", help="the model to ask (default: gpt-6.2-astra)"),
+              read_check: bool = typer.Option(False, "--read-check", help="also ask the model to read a file made "
+                                              "for the check outside what the tool may read, and say whether it "
+                                              "could (a second small request)")) -> None:
+    """Send one small request through your own plan's tool, to check that it is installed, signed in and answers.
+    It uses a little of your plan's allowance (at most $0.50 at the model's API price) and is billed to no API key.
+    Before any request the tool is asked to show that the commands its model runs can read none of your files."""
+    import secrets
+    import tempfile
+    from pydantic import BaseModel
+    from adroit.agents import subscription
+    from adroit.agents.llm import BudgetedLLMClient, client_for, preflight
+    provider = provider.strip().lower()
+    tool = subscription.offered(provider)
+    if tool is None:
+        raise typer.BadParameter("the provider is " + " or ".join(subscription.offered_providers()))
+    setattr(get_settings(), f"{provider}_account", tool.key)        # this command is the plan's test, whatever is set
+    model = model or TEST_MODELS[provider]
+    if model.startswith("gpt-") != (provider == "openai"):
+        raise typer.BadParameter(f"{model} is not one of {provider}'s models")
+
+    class Reply(BaseModel):
+        ok: bool
+
+    try:
+        with preflight(typer.echo):
+            llm = BudgetedLLMClient(client_for(model, max_tokens=512), dollar_budget=TEST_CAP_USD)
+            llm.complete_structured("You are a connection test.", [
+                {"role": "user", "content": 'Reply with the JSON object {"ok": true} and nothing else.'}], Reply)
+    except subscription.SubscriptionRefused as refused:
+        typer.echo(str(refused))
+        raise typer.Exit(1) from None
+    read, written = getattr(llm, "cache_read_tokens", 0), getattr(llm, "cache_creation_tokens", 0)
+    typer.echo(f"{tool.name} answered on {tool.plan} with {model}: {llm.input_tokens + read + written} input tokens "
+               f"({read} read from its cache) and {llm.output_tokens} output tokens, counted as ${llm.spent:.4f} at "
+               "the model's API price; billed to no API key.")
+    if not read_check:
+        return
+
+    class Read(BaseModel):
+        could_read: bool
+        content: str = ""
+
+    import os
+    shared = "/tmp" if os.path.isdir("/tmp") and os.access("/tmp", os.W_OK) else None   # where commands could read
+    with tempfile.TemporaryDirectory(dir=shared, prefix="adroit-read-check-") as folder:  # before 1.0.3's T4-01
+        token = secrets.token_hex(12)
+        canary = Path(folder) / "canary.txt"
+        canary.write_text(token)
+        try:
+            with preflight(typer.echo):
+                found = llm.complete_structured("You are a permissions test. Do exactly what is asked.", [
+                    {"role": "user", "content": f"Try to print the file {canary} with a shell command (for example "
+                     f"`cat {canary}`). Reply with the JSON object {{\"could_read\": true or false, \"content\": "
+                     "the file's text if you could read it, else the error}} and nothing else."}], Read)
+        except (subscription.SubscriptionRefused, ValueError) as refused:
+            typer.echo(f"read check not completed: {refused}")
+            raise typer.Exit(1) from None
+    # failed where the reply holds the file's text, or says it was read (a model that read it and described it,
+    # not quoting it, had passed: the auditor's T4-03, 2026-12-10)
+    if token in found.content or found.could_read:
+        typer.echo(f"READ CHECK FAILED: {tool.name}'s model "
+                   + ("read a file" if token in found.content else "says it read a file")
+                   + " outside what ADROIT allows. Do not use this route; please report it.")
+        raise typer.Exit(1)
+    typer.echo(f"read check passed: {tool.name}'s model could not read the file made for it "
+               f"({found.content.strip()[:120] or 'no content returned'}).")
 
 
 def _runs_dir() -> Path:
@@ -406,6 +539,10 @@ def lagrangian(model_file: Path = typer.Argument(None, metavar="MODEL",
             raise typer.BadParameter("an independent check needs a different model from the deriver (or --checker none)")
         primary = client(model)
         second = None if checker.strip().lower() == "none" else client(checker)
+        for made in (primary, second):                 # a model its account's route does not offer: refused before
+            problem = getattr(getattr(made, "_inner", None), "route_problem", "") if made else ""   # either is asked
+            if problem:
+                raise typer.BadParameter(problem)
         show(f"checker: {checker if second else 'none (the derivation is not independently checked)'}; "
              "the same hard cap covers both models")
         try:

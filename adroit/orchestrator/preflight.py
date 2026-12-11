@@ -97,8 +97,12 @@ def spent_text(llm) -> str:
     """A paid command's spending, to the hundredth of a cent: what is settled, and what stays reserved for requests
     whose bill is not known, as its account holds them (``accounting.account_text``; a whole-cent "spent $0.00" had
     hidden a settled $0.0024, WA-03)."""
+    from adroit.agents.subscription import route_words
     from adroit.orchestrator.accounting import account_text
-    return account_text(llm.account)
+    inner = getattr(llm, "_inner", None)
+    plan = route_words(getattr(inner, "route", "") or "")
+    return account_text(llm.account) + (f" (plan usage on {plan}: counted at the model's API price, billed to no "
+                                        "API key)" if plan else "")
 
 
 def paid_command(function):

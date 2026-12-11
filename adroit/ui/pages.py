@@ -82,6 +82,8 @@ def landing() -> None:
         ui.label("ADROIT").classes("text-7xl font-bold tracking-wide")
         ui.label(ACRONYM).classes("text-xl text-gray-600")
         auto_approve_switch()
+        from adroit.ui import accounts
+        accounts.switch()                # a provider's requests on the person's own plan (OR-05, 1.0.3)
         with ui.grid(columns=4).classes("gap-4 mt-6"):
             for name, target in NAV[1:]:
                 with ui.card().classes("w-60 items-stretch gap-2"):
@@ -1025,15 +1027,20 @@ AI_NOTE = "AI can make mistakes."
 
 
 def model_select(label: str = "language model (paid)", choices: dict | None = None, value: str = "",
-                 default: str = ""):
+                 default: str = "", plan: bool = True):
     """The primary paid model, from the one list of choices (``core.pricing.PRIMARY_MODELS``), with a small reminder
     under it that its answers can be wrong: every live call in the workbench chooses its model here (the owner,
     2026-10-16). ``choices`` and ``default``: another list and the system's default of it (the record check's models,
     ``CHECKER_MODELS``); ``value``: the choice it opens with (a remembered one), which never becomes the default the
-    auto-approve setting reads (``auto_tick``; the auditor's post-review audit, PR-01)."""
+    auto-approve setting reads (``auto_tick``; the auditor's post-review audit, PR-01). ``plan``: with a provider's
+    requests on the person's own plan (the home page's switch), the select opens on the model that plan serves (the
+    owner, 2026-12-10); not for a form whose requests need an API key (pages and images). The system's default, which
+    the auto-approve setting reads, is unchanged by it."""
+    from adroit.agents.subscription import plan_default
     from adroit.core.pricing import DEFAULT_PRIMARY, PRIMARY_MODELS
     default = default or (DEFAULT_PRIMARY if choices is None else value)
-    select = ui.select(choices or PRIMARY_MODELS, value=value or default, label=label).classes("w-72")
+    served = plan_default(choices or PRIMARY_MODELS) if plan and not value else ""
+    select = ui.select(choices or PRIMARY_MODELS, value=value or served or default, label=label).classes("w-72")
     select.system_default = default
     ui.label(AI_NOTE).classes("text-xs text-gray-500").mark("ai-note")
     return select
@@ -1111,26 +1118,84 @@ def auto_tick(confirm, models=()):
     return how
 
 
-def budget_form(label: str = "the most this run may spend ($)", models=(), mark: str = ""):
+# each open page's budget forms' refresh functions, by client, for what changes them all at once (the batch switch;
+# the auditor's W1-03, 2026-12-10); forgotten when the client leaves
+BUDGET_FORMS: dict[str, list] = {}
+PLAN_NOTE = ("No dollar budget: nothing is billed to an API key, and the run is given none. Its use is still "
+             "counted at API prices, and it stops at ${cap:.0f} of that.")
+
+
+def budget_form(label: str = "the most this run may spend ($)", models=(), mark: str = "", also=(),
+                plan: bool = True, unless=None):
     """A typed budget gate: an amount and a confirmation, ticked for the person by the auto-approve setting while
     ``models`` (the page's model choices) hold their defaults (``auto_tick``). Returns a function giving the check,
-    which says how the box was ticked (``BudgetCheck.approval``)."""
+    which says how the box was ticked (``BudgetCheck.approval``).
+
+    Where every model the run asks is served by the person's own plan (``subscription.on_plan``: the home page's
+    switch on, and a model the plan offers), the amount is replaced by an approval of the plan's use (the owner,
+    2026-12-10), never ticked for the person; with another model chosen the amount is back. ``also``: models the run
+    asks that are not among the page's choices. ``plan``: False where the plan is never offered (a form whose
+    requests need an API key). ``unless``: a function saying that this run needs an API key as the form now stands
+    (figures, a screenshot); call the returned check's ``refresh`` when what it reads changes. Not offered while
+    the page adds its runs to a batch, whose total is confirmed in dollars."""
+    from adroit.agents import subscription
     from adroit.ui.style import hint
-    with ui.row().classes("items-center gap-3"):
+    with ui.row().classes("items-center gap-3") as dollars:
         amount = hint(ui.number(label, value=1.0, min=0.0, max=forms.CAP_USD, step=0.5),
                       "a hard cap: nothing is sent that could exceed it; a run usually settles well below")
         confirm = ui.checkbox("I approve this spend")
         if mark:                                  # one form among several on a page, found by its own mark
             confirm.mark(f"{mark}_approve")
         how = auto_tick(confirm, models)
+    tool = subscription.offered("openai")
+    words = f"{tool.plan}, through {tool.name}" if tool else "your plan"
+    with ui.column().classes("gap-0") as subscribed:
+        approve_plan = ui.checkbox(f"I approve this subscription usage ({words})") \
+            .mark(f"{mark}_approve_plan" if mark else "approve_plan")
+        ui.label(PLAN_NOTE.format(cap=forms.CAP_USD)).classes("text-xs text-gray-500")
     note = ui.label("").classes("text-sm text-gray-600")
 
+    def batching() -> bool:
+        from nicegui import app
+        try:
+            return bool(app.storage.client.get("batch"))
+        except (RuntimeError, AttributeError):
+            return False
+
+    def on_plan() -> bool:
+        asked = [m for m in [*(select.value for select in models), *also] if m and m != "none"]
+        return bool(plan and asked and all(subscription.on_plan(m) for m in asked)
+                    and not (unless and unless()) and not batching())
+
+    def refresh(_event=None) -> bool:
+        now = on_plan()
+        dollars.set_visibility(not now)
+        subscribed.set_visibility(now)
+        if not now:
+            approve_plan.value = False             # an approval of the plan's use never outlives its being offered
+        return now
+
     def check() -> forms.BudgetCheck:
+        if refresh():
+            result = forms.check_plan(bool(approve_plan.value), tool.plan if tool else "your plan")
+            note.text = result.message
+            return result
         approval = how()                 # first: a box the setting ticked is unticked if it no longer applies (PR-03)
         result = forms.check_budget(amount.value, confirm.value)
         note.text = result.message
         return result.model_copy(update={"approval": approval}) if result.ok else result
 
+    for select in models:
+        select.on_value_change(refresh)
+    refresh()
+    try:
+        client = ui.context.client
+        if client.id not in BUDGET_FORMS:
+            client.on_disconnect(lambda: BUDGET_FORMS.pop(client.id, None))
+        BUDGET_FORMS.setdefault(client.id, []).append(refresh)
+    except RuntimeError:                           # no page is being built
+        pass
+    check.refresh = refresh
     return check
 
 

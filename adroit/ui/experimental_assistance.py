@@ -18,8 +18,9 @@ def revision_tools(root: Path,catalog,revision,editor) -> None:
                  'batch and refinement.')
     with card:
         from adroit.ui.pages import model_select
-        model=model_select('Interpretation model (paid)')
-        gate=budget_form('Session budget ($)',models=(model,))
+        # pages and images are sent: an API key's request, never a plan's (1.0.3)
+        model=model_select('Interpretation model (paid)',plan=False)
+        gate=budget_form('Session budget ($)',models=(model,),plan=False)
         text_only=ui.checkbox('Text-only PDF extraction (scans require vision)')
     def begin():
         try:

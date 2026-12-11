@@ -19,7 +19,8 @@ def test_only_the_pipelines_are_commands() -> None:
     assert names == {"exclude", "reassess", "signal", "lagrangian", "agents", "eval", "setup", "workbench", "idea", "track1",
                      "single-idea", "promote", "studies", "portals", "crosscheck", "native-coverage", "native-fit", "assist"}
     assert {g.name for g in cli.app.registered_groups} == {"anomaly", "records", "assist-session", "evidence", "theory", "models", "experiments","reanalyse",
-                                                              "constraints", "fog", "ledger"}   # ledger: D-7's recovery
+                                                              "constraints", "fog", "ledger",   # ledger: D-7's recovery
+                                                              "auth"}                           # auth: OR-05 (1.0.3)
 
 
 def test_exclude_writes_result_report_and_plot(tmp_path, monkeypatch) -> None:

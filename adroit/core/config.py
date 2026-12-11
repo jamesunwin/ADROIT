@@ -91,6 +91,11 @@ class Settings(BaseModel):
     openai_api_key: SecretStr = SecretStr("")
     anthropic_base_url: str = ""                      # the endpoint a variable names ("": the provider's own; AL3-26)
     openai_base_url: str = ""
+    # the account each provider's requests are made on (OR-05, 1.0.3): "api", an API key (the default), or, where
+    # ``agents.subscription`` offers one, the person's own plan through the provider's own tool they are signed in to
+    # (``ADROIT_OPENAI_ACCOUNT=codex``); any other value is refused there
+    anthropic_account: str = "api"
+    openai_account: str = "api"
     data_dir: Path = PROJECT_ROOT / "data"
     runs_dir: Path = PROJECT_ROOT / "runs"
     # Default LLM (Sonnet-class); hard steps may override to the Opus-class model.
@@ -157,6 +162,8 @@ def get_settings() -> Settings:
         openai_api_key=SecretStr((variable("OPENAI_API_KEY") or "").strip()),
         anthropic_base_url=(variable("ANTHROPIC_BASE_URL") or "").strip(),
         openai_base_url=(variable("OPENAI_BASE_URL") or "").strip(),
+        anthropic_account=env("ANTHROPIC_ACCOUNT", "api").strip().lower() or "api",
+        openai_account=env("OPENAI_ACCOUNT", "api").strip().lower() or "api",
         llm_model=variable("ANTHROPIC_MODEL") or "claude-sonnet-5",
         llm_model_hard=variable("ANTHROPIC_MODEL_HARD") or "claude-opus-4-8",
         embedding_backend=env("EMBEDDINGS", "hash"),

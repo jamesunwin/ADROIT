@@ -133,8 +133,11 @@ def test_the_derivation_form_needs_a_budget_and_one_input(tmp_path):
 
 def test_paid_forms_carry_the_chosen_model_and_the_checker_must_differ(tmp_path):
     from adroit.core.pricing import PRIMARY_MODELS, TOKEN_PRICES
-    assert set(PRIMARY_MODELS) == {"claude-opus-5-5", "gpt-5.6-sol"} and set(PRIMARY_MODELS) <= set(TOKEN_PRICES)
+    assert set(PRIMARY_MODELS) == {"claude-opus-5-5", "gpt-5.6-sol", "gpt-6.2-astra"}        # OD-01 (1.0.3)
+    assert set(PRIMARY_MODELS) <= set(TOKEN_PRICES)
     assert forms.idea_command("text", "x", tmp_path, budget=1.0, model="gpt-5.6-sol")[-4:-2] == ["--model", "gpt-5.6-sol"]
+    assert forms.idea_command("text", "x", tmp_path, budget=1.0, model="gpt-6.2-astra")[-4:-2] == ["--model",
+                                                                                                 "gpt-6.2-astra"]
     assert "--model" not in forms.idea_command("fields", "f.yaml", tmp_path, model="gpt-5.6-sol")
     assert forms.anomaly_draft_command("1304.4279", tmp_path / "d.yaml", 0.5, "gpt-5.6-sol")[-2:] == ["--model", "gpt-5.6-sol"]
     assert "--model" in forms.promote_command(tmp_path, ["class:0"], budget=1.0, model="gpt-5.6-sol")

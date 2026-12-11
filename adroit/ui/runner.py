@@ -30,6 +30,13 @@ from adroit.core.receipts import BUDGET_STOPPED
 from adroit.ui import engine
 
 
+def _plan_only(job) -> dict[str, str]:
+    """For a job whose use was approved for the person's plan only (no dollar budget; ``Job.approval``): no API key,
+    and its providers' requests on their tools (``subscription.plan_only_environment``), each time it is run."""
+    from adroit.agents import subscription
+    return subscription.plan_only_environment() if job.approval == subscription.PLAN_APPROVAL else {}
+
+
 REFUSED = ("refused: the job's command is not the one its launch confirmed (changed since, or no confirmation "
            "given); not run")
 GATE = ("import os, sys\n"
@@ -109,7 +116,8 @@ def _calculate(folder: Path, job: engine.Job, command: tuple, log) -> tuple[int,
             held["child"] = child = subprocess.Popen(
                 [sys.executable, "-c", GATE, str(read), *command], stdout=log, stderr=subprocess.STDOUT,
                 pass_fds=(read,), start_new_session=True,
-                env=_run_environment({"ADROIT_JOB_FOLDER": str(folder.resolve()), "ADROIT_JOB_ATTEMPT": job.attempt}))
+                env={**_run_environment({"ADROIT_JOB_FOLDER": str(folder.resolve()),
+                                         "ADROIT_JOB_ATTEMPT": job.attempt}), **_plan_only(job)})
         finally:
             os.close(read)
         engine.update(folder, calculation=child.pid, calculation_started=time.time())

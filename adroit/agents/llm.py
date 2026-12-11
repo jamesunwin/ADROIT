@@ -39,10 +39,10 @@ from adroit.agents.budget import BudgetAccount, BudgetExceeded, UnknownLedger
 from adroit.core.config import get_settings
 from adroit.core.durable import Held
 from adroit.core.pricing import (
-    CACHE_WRITE_1H_MULT,
-    CACHE_WRITE_MULT,
+    OPENAI_CACHE_WRITE_MULT,
     bounded_price,
     cache_read_price,
+    cache_write_multipliers,
     price_per_token,
 )
 
@@ -253,10 +253,29 @@ def _split_cached_prefix(messages: list[dict], ttl: CacheTTL) -> list[dict]:
     return out
 
 
+def _routed(provider: str, client: object | None) -> tuple[object | None, str]:
+    """(the client a provider's requests go through, its route): an injected one as given, on the API route; else the
+    person's own signed-in tool where they asked for it (``agents.subscription``: OR-05, 1.0.3), which needs no key;
+    else None, for the SDK's client and the API key."""
+    from adroit.agents import subscription
+    if client is not None:
+        return client, subscription.API
+    transport = subscription.transport_for(provider)
+    return (transport, transport.route.key) if transport is not None else (None, subscription.API)
+
+
+def _route_problem(route: str, model: str) -> str:
+    """Why a client's model cannot be asked for on its route, or "" (``subscription.plan_problem``): known when the
+    client is made, so that a command can refuse it before any request (``route_problem``)."""
+    from adroit.agents.subscription import plan_problem
+    return plan_problem(route, model)
+
+
 def _dispatch(client: object, request: dict, send: Callable[..., object]) -> object:
-    """Apply the installed budget to each individual request, including retries. A client without its provider's key
-    is refused here, before the budget reserves anything and before any dispatch (``MissingCredentials``)."""
-    missing = getattr(client, "missing_credentials", "")
+    """Apply the installed budget to each individual request, including retries. A client without its provider's key,
+    or whose model its route does not offer, is refused here, before the budget reserves anything and before any
+    dispatch (``MissingCredentials``)."""
+    missing = getattr(client, "missing_credentials", "") or getattr(client, "route_problem", "")
     if missing:
         raise MissingCredentials(missing)
     budget = getattr(client, "request_budget", None)
@@ -418,6 +437,8 @@ class LLMClient:
         key = (api_key or settings.anthropic_api_key.get_secret_value()).strip()
         url, refused = endpoint(self.provider)
         self.endpoint = host(url)
+        client, self.route = _routed(self.provider, client)       # a plan's tool, where offered and asked (OR-05)
+        self.route_problem = _route_problem(self.route, self.model)
         self.missing_credentials = "" if client is not None else key_problem(self.provider, key) or refused
         sendable = key if not self.missing_credentials else "not-set"      # never a refused key, never sent anyway
         self._client = client if client is not None else anthropic.Anthropic(
@@ -677,6 +698,8 @@ class OpenAIClient:
         key = (api_key or get_settings().openai_api_key.get_secret_value()).strip()
         url, refused = endpoint(self.provider)
         self.endpoint = host(url)
+        client, self.route = _routed(self.provider, client)       # the person's own plan's tool, where asked (OR-05)
+        self.route_problem = _route_problem(self.route, self.model)
         self.missing_credentials = "" if client is not None else key_problem(self.provider, key) or refused
         if client is None:
             import openai  # noqa: PLC0415 - optional: only the paid checker needs it
@@ -719,9 +742,10 @@ class OpenAIClient:
             response = _dispatch(self, {**request, "input": convo}, self._respond)
             usage = getattr(response, "usage", None)
             tokens = (getattr(usage, "input_tokens", 0) or 0, getattr(usage, "output_tokens", 0) or 0)
-            cached = getattr(getattr(usage, "input_tokens_details", None), "cached_tokens", 0) or 0
-            if self.usage_hook is not None:      # input_tokens includes the cached ones
-                self.usage_hook(model, tokens[0] - cached, tokens[1], cached, 0, cache_creation_1h=0)
+            cached, written, long = openai_cache_usage(usage)
+            if self.usage_hook is not None:      # input_tokens includes the cached and the written ones
+                self.usage_hook(model, tokens[0] - cached - written, tokens[1], cached, written,
+                                cache_creation_1h=long)
             text = getattr(response, "output_text", "") or ""
             try:
                 result = response_model.model_validate_json(_extract_json(text))
@@ -992,6 +1016,18 @@ class RoleRoutedLLM:
 _RESERVATION_CLIENT_TYPES = (LLMClient, OpenAIClient)
 
 
+def openai_cache_usage(usage: object) -> tuple[int, int, int]:
+    """(cache reads, cache writes, the 12-hour part of the writes) of an OpenAI response's usage, each within its
+    ``input_tokens`` (``input_tokens_details``: ``cached_tokens``, ``cache_write_tokens`` and, under
+    ``cache_write_tokens_details``, ``ttl_12h_tokens``); 0 for a field the response does not carry (a model before
+    GPT-5.6, which bills no write). A value that is not a count is returned as it is: the settlement refuses it."""
+    details = getattr(usage, "input_tokens_details", None)
+    read = getattr(details, "cached_tokens", 0) or 0
+    written = getattr(details, "cache_write_tokens", 0) or 0
+    long = getattr(getattr(details, "cache_write_tokens_details", None), "ttl_12h_tokens", 0) or 0
+    return read, written, long
+
+
 def client_for(model: str, max_tokens: int = 8192):
     """The provider's structured-output client for a model id: OpenAI's for ``gpt-*``, else Anthropic's."""
     return OpenAIClient(model=model, max_tokens=max_tokens) if model.startswith("gpt-") else LLMClient(
@@ -1012,18 +1048,27 @@ def preflight(show: Callable[[str], None]) -> Iterator[None]:
         _PREFLIGHT.reset(token)
 
 
-def preflight_line(model: str, reserved: float, committed: float, cap: float | None, at: str = "") -> str:
+def preflight_line(model: str, reserved: float, committed: float, cap: float | None, at: str = "",
+                   route: str = "") -> str:
     """One paid request's preflight: the model, the host it is sent to (AL3-26), its reservation and the cap it
-    counts against."""
+    counts against. A request on the person's own plan (``route``: OR-05) says so: it is counted against the cap at
+    the model's API price, and billed to no API key."""
+    from adroit.agents.subscription import route_words
     limit = f"the ${cap:.2f} hard cap" if cap is not None else "no cap"
     refused = cap is not None and committed + reserved > cap
+    over = "; this exceeds the cap, so it is not sent" if refused else ""
+    if plan := route_words(route):
+        return (f"plan request: {model} on {plan} (not billed to an API key); counting up to ${reserved:.4f} at its "
+                f"API price before dispatch; committed ${committed:.4f} of {limit}" + over)
     return (f"paid request: {model}{f' at {at}' if at else ''}; reserving up to ${reserved:.4f} before dispatch; "
-            f"committed ${committed:.4f} of {limit}" + ("; this exceeds the cap, so it is not sent" if refused else ""))
+            f"committed ${committed:.4f} of {limit}" + over)
 
 
-def reservation(provider: str, request: dict) -> float:
+def reservation(provider: str, request: dict, route: str = "") -> float:
     """A request's largest possible cost, reserved before dispatch (``BudgetedLLMClient``) and shown by the
-    rehearsal (``agents.rehearsal``)."""
+    rehearsal (``agents.rehearsal``). On a plan's tool (``route``: OR-05) the tool's own instructions are allowed
+    for as well (``subscription.overhead_tokens``)."""
+    from adroit.agents.subscription import overhead_tokens
     model = request["model"]
     p_in, p_out = bounded_price(model)
     bounded,visual_tokens=_bounded_image_material(request,provider)
@@ -1032,13 +1077,15 @@ def reservation(provider: str, request: dict) -> float:
     # framing/schema overhead, and reject long-context price tiers. Images
     # need a separately bounded pixel-token calculation; do not estimate them.
     tokens = visual_tokens + len(material.encode("utf-8")) + 4096 + 256 * len(request.get("messages", request.get("input", [])))
+    tokens += overhead_tokens(route)
     if tokens > 200_000:
         raise ValueError("Request may enter an unpriced long-context tier; no request dispatched")
     output = request.get("max_tokens", request.get("max_output_tokens"))
     if not isinstance(output, int) or output <= 0:
         raise ValueError("A positive maximum output-token count is required")
-    # Worst-case one-hour cache writes; output includes reasoning tokens.
-    cost = tokens * p_in * (2 if provider == "anthropic" else 1) + output * p_out
+    # Worst case: Anthropic's one-hour cache writes (2 × input); OpenAI's 30-minute ones (1.25 ×), on by default
+    # since GPT-5.6 (ADROIT never asks for the 12-hour cache). Output includes reasoning tokens.
+    cost = tokens * p_in * (2 if provider == "anthropic" else OPENAI_CACHE_WRITE_MULT) + output * p_out
     return cost
 
 
@@ -1233,19 +1280,23 @@ class BudgetedLLMClient:
 
     def _reservation(self, request: dict) -> tuple[str, float]:
         provider = self._inner.provider
-        return provider, reservation(provider, request)
+        return provider, reservation(provider, request, getattr(self._inner, "route", "") or "")
 
     def request(self, request: dict, send: Callable[..., object]) -> object:
         """Reserve, dispatch once, preserve the response and settle known usage."""
         provider, bound = self._reservation(request)
         at = getattr(self._inner, "endpoint", "")
+        route = getattr(self._inner, "route", "") or ""
+        route = "" if route == "api" else route
         if self.announce is not None:
-            self.announce(preflight_line(request["model"], bound, self.account.committed(), self.account.cap, at))
+            self.announce(preflight_line(request["model"], bound, self.account.committed(), self.account.cap, at,
+                                         route))
         key = self.account.reserve(provider, bound)
-        own = at in ("", host(PROVIDER_ENDPOINTS.get(provider, "")))
+        own = bool(route) or at in ("", host(PROVIDER_ENDPOINTS.get(provider, "")))
         try:
             self._journal(dict(id=key, state="reserved", provider=provider,
                                model=request["model"], reserved_usd=bound,
+                               **({"route": route} if route else {}),         # the person's own plan, named (OR-05)
                                **({} if own else {"endpoint": at}),           # another host, named (AL3-26)
                                **({"invocation": self.invocation} if self.invocation else {})))
         except BaseException:
@@ -1281,8 +1332,8 @@ class BudgetedLLMClient:
         if provider == "anthropic":
             read, written, hour = self._inner._cache_usage(response)
         else:
-            read = getattr(getattr(usage, "input_tokens_details", None), "cached_tokens", 0) or 0
-            inputs, written, hour = inputs - read, 0, 0
+            read, written, hour = openai_cache_usage(usage)
+            inputs = inputs - read - written
         if any(not isinstance(v, int) or v < 0 for v in (inputs, outputs, read, written, hour)) or hour > written:
             self._journal(dict(id=key, state="billing_uncertain", error="invalid cache usage"))
             return response
@@ -1291,7 +1342,10 @@ class BudgetedLLMClient:
         # journalled before the account settles it: the account settles only what its ledger holds (DQ-01)
         self._journal(dict(id=key, state="settled", cost_usd=actual,
                            bound_exceeded=actual > bound))
-        self.account.settle(key, actual)
+        # a plan's tool takes no limit on its answer, so its request can pass its bound with no price changed: the
+        # cap then applies to what follows, and its provider is not frozen (the auditor's T3-03, 2026-12-09: one long
+        # answer through Codex had refused every later OpenAI request of the run)
+        self.account.settle(key, actual, freeze=not route)
         # settle atomically freezes this provider if a pricing contract changed.
         return response
 
@@ -1300,16 +1354,18 @@ class BudgetedLLMClient:
                       cache_creation_1h: int = 0) -> float:
         """Charge one API request's actual billed usage (invoked by the inner client).
 
-        ``input_tokens`` excludes cached tokens (API semantics); cache reads bill
-        at 10% of the input price, 5-minute cache writes at 125% and 1-hour
-        writes (``cache_creation_1h`` of the ``cache_creation`` total) at 200%.
+        ``input_tokens`` excludes cached and cache-written tokens; cache reads bill at the model's cache-read
+        price, short-lived cache writes and long-lived ones (``cache_creation_1h`` of the ``cache_creation`` total)
+        at the provider's multiples of the input price (``pricing.cache_write_multipliers``: Anthropic's 5-minute
+        and 1-hour writes at 125% and 200%, OpenAI's 30-minute and 12-hour ones at 125% and 250%).
         """
         p_in, p_out = price_per_token(model)
+        short, long = cache_write_multipliers(model)
         written_5m = max(0, cache_creation - cache_creation_1h)
         cost = (input_tokens * p_in + output_tokens * p_out
                 + cache_read * cache_read_price(model)
-                + written_5m * p_in * CACHE_WRITE_MULT
-                + cache_creation_1h * p_in * CACHE_WRITE_1H_MULT)
+                + written_5m * p_in * short
+                + cache_creation_1h * p_in * long)
         with self._lock:
             self.input_tokens += input_tokens
             self.output_tokens += output_tokens

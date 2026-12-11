@@ -541,11 +541,30 @@ def test_openai_client_logs_to_provenance_and_refuses_images(tmp_path: Path) -> 
 
 
 def test_dm8_prices_and_their_cache_reads() -> None:
-    """The owner's figures (2026-10-01): $4/$20 per MTok for both; cache reads $0.20 and $0.40."""
-    from adroit.core.pricing import cache_read_price
-    assert price_per_token("claude-opus-5-5") == (4.0e-6, 20.0e-6) == price_per_token("gpt-5.6-sol")
-    assert cache_read_price("claude-opus-5-5") == 0.20e-6 and cache_read_price("gpt-5.6-sol") == 0.40e-6
+    """Claude Opus 5.5 as the owner's figures of 2026-10-01 ($4/$20 per MTok, cache reads $0.20); OpenAI's as its
+    pricing page of 2026-12-09 (1.0.3, OD-01): GPT-5.6 Sol $5/$30 with reads at $0.50 (it had been reserved and
+    reported at October's $4/$20), GPT-6.2 Astra $8/$40 with reads at $0.40."""
+    from adroit.core.pricing import bounded_price, cache_read_price, cache_write_multipliers
+    assert price_per_token("claude-opus-5-5") == (4.0e-6, 20.0e-6)
+    assert price_per_token("gpt-5.6-sol") == (5.0e-6, 30.0e-6) == bounded_price("gpt-5.6-sol")
+    assert price_per_token("gpt-6.2-astra") == (8.0e-6, 40.0e-6) == bounded_price("gpt-6.2-astra")
+    assert cache_read_price("claude-opus-5-5") == 0.20e-6 and cache_read_price("gpt-5.6-sol") == 0.50e-6
+    assert cache_read_price("gpt-6.2-astra") == 0.40e-6
     assert cache_read_price("claude-sonnet-5") == pytest.approx(0.2e-6)
+    assert cache_write_multipliers("gpt-6.2-astra") == (1.25, 2.5) == cache_write_multipliers("gpt-5.6-sol")
+    assert cache_write_multipliers("claude-opus-5-5") == (1.25, 2.0)
+
+
+def test_gpt_6_2_astra_is_offered_wherever_a_model_is_chosen() -> None:
+    """OD-01: the model builder's and the record check's lists, by OpenAI's client; the defaults are unchanged."""
+    from adroit.agents.llm import OpenAIClient, client_for
+    from adroit.core.pricing import CHECKER_MODELS, DEFAULT_CHECKER, DEFAULT_PRIMARY, PRIMARY_MODELS, model_name
+    assert PRIMARY_MODELS["gpt-6.2-astra"] == CHECKER_MODELS["gpt-6.2-astra"] == "GPT-6.2 Astra (OpenAI)"
+    assert model_name("gpt-6.2-astra") == "GPT-6.2 Astra"
+    assert (DEFAULT_PRIMARY, DEFAULT_CHECKER) == ("claude-opus-5-5", "claude-fable-5-1")
+    stub = SimpleNamespace(responses=_StubResponses([]))
+    assert isinstance(OpenAIClient(model="gpt-6.2-astra", client=stub), OpenAIClient)
+    assert client_for.__doc__ and "gpt-" in client_for.__doc__
 
 
 def test_openai_cached_input_is_charged_at_the_cache_price() -> None:
@@ -556,7 +575,29 @@ def test_openai_cached_input_is_charged_at_the_cache_price() -> None:
         create=lambda **kw: SimpleNamespace(output_text='{"city": "Nice", "temp_c": 20.0}', usage=usage)))
     budgeted = BudgetedLLMClient(OpenAIClient(model="gpt-5.6-sol", client=stub))
     budgeted.complete_structured("s", [{"role": "user", "content": "Nice?"}], Weather)
-    assert budgeted.spent == pytest.approx(400 * 4e-6 + 600 * 0.4e-6 + 100 * 20e-6)
+    assert budgeted.spent == pytest.approx(400 * 5e-6 + 600 * 0.5e-6 + 100 * 30e-6)
+
+
+@pytest.mark.parametrize("model, p_in, p_read, p_out", [("gpt-6.2-astra", 8e-6, 0.4e-6, 40e-6),
+                                                        ("gpt-5.6-sol", 5e-6, 0.5e-6, 30e-6)])
+def test_openai_cache_writes_are_charged_and_reserved(model, p_in, p_read, p_out) -> None:
+    """OpenAI bills a cache write by default since GPT-5.6 (1.25 × input for the 30-minute cache, 2.5 × for the
+    12-hour one), each input token at one of the rates. Of 1,000 input tokens: 300 read, 500 written (100 of them
+    to the 12-hour cache), 200 plain. A write had been charged as plain input, and the reservation had not covered
+    it: the request's bound is now 1.25 × its input bound, so a bill never exceeds it."""
+    from adroit.agents.llm import BudgetedLLMClient, OpenAIClient, reservation
+    usage = SimpleNamespace(input_tokens=1000, output_tokens=100, input_tokens_details=SimpleNamespace(
+        cached_tokens=300, cache_write_tokens=500,
+        cache_write_tokens_details=SimpleNamespace(ttl_30m_tokens=400, ttl_12h_tokens=100)))
+    stub = SimpleNamespace(responses=SimpleNamespace(
+        create=lambda **kw: SimpleNamespace(output_text='{"city": "Nice", "temp_c": 20.0}', usage=usage)))
+    budgeted = BudgetedLLMClient(OpenAIClient(model=model, client=stub))
+    budgeted.complete_structured("s", [{"role": "user", "content": "Nice?"}], Weather)
+    assert budgeted.spent == pytest.approx(200 * p_in + 300 * p_read + 400 * p_in * 1.25 + 100 * p_in * 2.5
+                                           + 100 * p_out)
+    request = {"model": model, "input": [{"role": "user", "content": "x" * 4000}], "max_output_tokens": 1000}
+    tokens = (reservation("openai", request) - 1000 * p_out) / (p_in * 1.25)
+    assert tokens == pytest.approx(round(tokens)) and tokens > 4000       # every input token at the write rate
 
 
 def test_openai_input_always_mentions_json() -> None:

@@ -13,8 +13,8 @@ abstract: >-
 authors:
   - family-names: Unwin
     given-names: James
-version: "1.0.2"
-date-released: "2026-12-06"
+version: "1.0.3"
+date-released: "2026-12-11"
 license: BSD-3-Clause
 repository-code: "https://github.com/jamesunwin/ADROIT"
 doi: 10.5281/zenodo.24591541

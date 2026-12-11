@@ -164,6 +164,8 @@ A language-model API lets ADROIT send a request directly to a provider such as A
 
 API billing is separate from a normal Claude or ChatGPT chat subscription. Check your provider's billing page before using it: [Anthropic billing](https://support.claude.com/en/articles/9876003-why-is-claude-api-usage-billed-separately-from-my-paid-claude-plan) and [OpenAI billing](https://help.openai.com/en/articles/9039756-managing-billing-for-chatgpt-and-the-api-platform).
 
+For OpenAI's models you can use your own ChatGPT plan instead of an API key, through your own signed-in Codex: see [using your own ChatGPT plan](docs/installation.md#using-your-own-chatgpt-plan-instead-of-an-api-key).
+
 ### 1. Obtain a key from the provider you want to use
 
 **Anthropic / Claude**
@@ -281,7 +283,7 @@ The current software citation is:
 | Importing a limit or signal | [Experimental input guide](docs/experimental_interpretation_and_anomaly_intake.md) |
 | Several calculations or an exported study | [Batches and bundles](docs/workbench_batches_and_bundles.md) |
 | What was calculated at a point | [Inspecting studies](docs/workbench_inspection.md) |
-| Scope and known limitations | [Release notes](docs/release_notes_v1.0.0.md), and what 1.0.1 and 1.0.2 changed ([1.0.1](docs/release_notes_v1.0.1.md), [1.0.2](docs/release_notes_v1.0.2.md)) |
+| Scope and known limitations | [Release notes](docs/release_notes_v1.0.0.md), and what 1.0.1, 1.0.2 and 1.0.3 changed ([1.0.1](docs/release_notes_v1.0.1.md), [1.0.2](docs/release_notes_v1.0.2.md), [1.0.3](docs/release_notes_v1.0.3.md)) |
 | How it was validated and audited | [Validation and audits](docs/validation_and_audits.md) |
 | Development history | [Changelog](CHANGELOG.md), [build record](docs/adroit_build.md) and [development guide](DEVELOPMENT.md) |
 

@@ -508,7 +508,9 @@ def _intake_form(root:Path,service:Intake,reference:str)->None:
         .props('accept=.tex,.txt,.yaml,.yml,.png,.jpg,.jpeg,.webp,.pdf').classes('w-96')
     from adroit.ui.pages import model_select
     intake_model=hint(model_select('Interpretation model (paid)'),'a screenshot needs an Anthropic model')
-    gate=budget_form('Session budget ($)',models=(intake_model,))
+    # a screenshot or a paper's pages need an API key: a dollar budget then, whatever the model (1.0.3)
+    gate=budget_form('Session budget ($)',models=(intake_model,),unless=lambda:kind.value in ('image','paper'))
+    kind.on_value_change(gate.refresh)
     ui.label('One budget covers this draft and every refinement of it; a field list or a typed model costs nothing.') \
         .classes('text-sm text-gray-600')
     made={}         # NP17-01: the session this form made, kept for a corrected press if that press's launch failed
