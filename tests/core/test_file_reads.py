@@ -7,6 +7,7 @@ from unittest.mock import patch
 import pytest
 
 from adroit.core import file_reads
+from tests.file_clock import next_tick
 
 
 def test_a_replacement_keeping_size_and_modification_time_is_another_version(tmp_path):
@@ -22,6 +23,7 @@ def test_a_replacement_keeping_size_and_modification_time_is_another_version(tmp
     replaced = path.stat()
     assert (replaced.st_size, replaced.st_mtime_ns) == (before.st_size, before.st_mtime_ns)
     assert file_reads.identity(replaced) != file_reads.identity(before)
+    next_tick(path)
     path.write_bytes(b"1 2 5\n")
     os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
     assert file_reads.identity(path.stat()) not in (file_reads.identity(before), file_reads.identity(replaced))
@@ -33,6 +35,7 @@ def test_a_read_gives_the_version_asked_for_or_moved(tmp_path):
     path.write_bytes(b"a: 1\n")
     version = file_reads.identity(path.stat())
     assert file_reads.read(str(path), version) == b"a: 1\n"
+    next_tick(path)
     path.write_bytes(b"a: 2\n")
     with pytest.raises(file_reads.Moved):
         file_reads.read(str(path), version)
