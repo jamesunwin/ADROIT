@@ -27,6 +27,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from tests.file_clock import next_tick
 
 from adroit.experiments import xenon
 from adroit.statistics import optimum_interval as oi
@@ -208,6 +209,7 @@ def test_the_runtime_lease_changes_with_any_write_and_not_with_a_read(tmp_path, 
     before = xenon.runtime_lease(d.python)
     d.library.read_text()
     assert xenon.runtime_lease(d.python) == before
+    next_tick(d.library)
     d.library.write_text("0")                                                # the same bytes again
     assert xenon.runtime_lease(d.python) != before
 

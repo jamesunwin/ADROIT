@@ -61,6 +61,9 @@ def _success(monkeypatch, calls, *, partial=False, nonfinite=False):
                 (output / "maddm.out").write_text("alpha_u: 1 : 0 : 0 : 0")
         return SimpleNamespace(returncode=0, stdout="success", stderr="")
     monkeypatch.setattr(subprocess, "run", run)
+    # the network sandbox (test_maddm_offline) is not what this stands in for: on Linux its probe, ``unshare -rn
+    # true``, is itself a subprocess.run, with no cwd, and would reach the stand-in
+    monkeypatch.setattr(maddm, "offline", lambda command: command)
 
 
 @pytest.mark.parametrize("partial,nonfinite", [(True, False), (False, True)])

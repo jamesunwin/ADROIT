@@ -21,6 +21,7 @@ from unittest.mock import patch
 
 import numpy as np
 import pytest
+from tests.file_clock import next_tick
 
 from adroit.core import durable
 from adroit.evidence import archive, build, runtime, version
@@ -411,6 +412,7 @@ def test_one_call_reads_one_version_of_its_table(tmp_path, monkeypatch):
 
 def _rewritten(path: Path) -> None:
     """The same bytes written again: a write a cache kept by the file's name had not seen."""
+    next_tick(path)
     path.write_bytes(path.read_bytes())
 
 
@@ -422,6 +424,7 @@ def test_slatyer_s_f_eff_table_replaced_is_read_again(tmp_path, monkeypatch):
     table.write_text("logE f_e f_gamma\n1 0.1 0.2\n2 0.3 0.4\n")
     monkeypatch.setattr(searches, "_tool", lambda name: folder)
     assert searches._injection_table()[1].tolist() == [0.1, 0.3]
+    next_tick(table)
     table.write_text("logE f_e f_gamma\n1 0.5 0.2\n2 0.6 0.4\n")
     assert searches._injection_table()[1].tolist() == [0.5, 0.6]
 
@@ -434,6 +437,7 @@ def test_the_pdg_s_r_ratio_replaced_is_read_again(tmp_path, monkeypatch):
     table.write_text("* the PDG's compilation\n1.0 0 0 2.0 EXCLSUM\n2.0 0 0 3.0 EXCLSUM\n")
     monkeypatch.setattr(searches, "_tool", lambda name: folder)
     assert hadrons._pdg_table()[1].tolist() == [2.0, 3.0]
+    next_tick(table)
     table.write_text("* the PDG's compilation\n1.0 0 0 4.0 EXCLSUM\n2.0 0 0 5.0 EXCLSUM\n")
     assert hadrons._pdg_table()[1].tolist() == [4.0, 5.0]
 
@@ -444,6 +448,7 @@ def test_the_resummed_lines_rebuilt_are_read_again(tmp_path, monkeypatch):
     (tmp_path / "dmyspec").mkdir()
     resummed_lines.path().write_text(json.dumps({"tables": {"wino": [1]}}))
     assert resummed_lines._tables() == {"wino": [1]}
+    next_tick(resummed_lines.path())
     resummed_lines.path().write_text(json.dumps({"tables": {"wino": [2]}}))
     assert resummed_lines._tables() == {"wino": [2]}
 

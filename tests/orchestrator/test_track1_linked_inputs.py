@@ -15,6 +15,7 @@ import pytest
 
 from adroit.orchestrator.track1_identity import InputUnreadable, tree_identity
 from tests.orchestrator.test_track1_identity import reference
+from tests.file_clock import next_tick
 
 
 def _tool(tmp_path: Path) -> tuple[Path, Path]:
@@ -35,9 +36,11 @@ def test_data_behind_a_directory_link_is_part_of_the_identity(tmp_path):
     first = tree_identity(tool)
     assert first != reference(tool)                              # the pin's walk passed the linked folder over
     assert tree_identity(tool) == first                          # stable
+    next_tick(events)
     events.write_text("9")
     changed = tree_identity(tool)
     assert changed != first
+    next_tick(events)
     events.write_text("1")
     assert tree_identity(tool) == first
     copy = tmp_path / "copy"
@@ -99,6 +102,7 @@ def test_a_link_to_a_folder_beside_it_is_not_a_cycle(tmp_path):
     (tool / "a/f").write_text("f")
     (tool / "b").symlink_to(tool / "a", target_is_directory=True)
     before = tree_identity(tool)
+    next_tick(tool / "a/f")
     (tool / "a/f").write_text("g")
     assert tree_identity(tool) != before
 

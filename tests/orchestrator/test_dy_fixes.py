@@ -22,6 +22,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from tests.file_clock import next_tick
 import yaml
 
 from adroit.constraints import lhc, production
@@ -235,6 +236,7 @@ def test_one_sigma_call_reads_one_table_even_after_eviction(tables, monkeypatch)
 def test_a_grid_outside_its_reading_is_refused(tables) -> None:
     _write(tables / "subject.json", [100, 200, 300, 400], 2)
     span = production.mass_range("subject")
+    next_tick(tables / "subject.json")
     _write(tables / "subject.json", [500, 600, 700, 800], 6)
     with pytest.raises(ValueError, match="outside the table as it is now"):
         production.sigma_pb_grid("subject", np.linspace(*span, 5))
@@ -257,6 +259,7 @@ def test_a_cached_reading_is_of_the_version_that_keys_it(tables, tmp_path, monke
     _write(tables / "subject.json", [100, 200, 300, 400], 2)
     path = str(tables / "subject.json")
     old = identity(os.stat(path))
+    next_tick(tables / "subject.json")
     _write(tables / "subject.json", [500, 600, 700, 800], 6)
     with pytest.raises(Moved):
         production._read(path, old, "sigma_pb")
@@ -267,6 +270,7 @@ def test_a_cached_reading_is_of_the_version_that_keys_it(tables, tmp_path, monke
     old = identity(os.stat(susy / "x.json"))
     assert lhc._table("x") == ((100, 400), (2.0, 2.0))
     assert lhc._parsed(str(susy / "x.json"), old) == ((100, 400), (2.0, 2.0))     # A's entry holds A's bytes
+    next_tick(susy / "x.json")
     (susy / "x.json").write_text(json.dumps({"data": [[500, 6.0], [800, 6.0]]}))
     lhc._parsed.cache_clear()                                                         # evicted: a refill of A
     with pytest.raises(Moved):

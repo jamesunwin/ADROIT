@@ -16,6 +16,7 @@ from unittest.mock import patch
 
 import numpy as np
 import pytest
+from tests.file_clock import next_tick
 import yaml
 
 from adroit.constraints import database, hadrons, relic, review_identity
@@ -249,6 +250,7 @@ def test_a_table_changed_keeping_its_size_and_modification_time_reads_changed(eo
     assert certification.eos_identity([name]) == {name: published}
 
     def put(content: bytes) -> None:
+        next_tick(table)
         if how == "replaced":
             fresh = table.with_name(file + ".new")
             fresh.write_bytes(content)

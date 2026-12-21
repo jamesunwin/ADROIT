@@ -7,6 +7,7 @@ import pytest
 from scipy.optimize import brentq
 
 from adroit.constraints import dwarf_likelihood as dl, indirect, spectra
+from tests.file_clock import next_tick
 
 
 def photons() -> spectra.PhotonSpectrum:
@@ -133,10 +134,12 @@ def test_fits_loader_units_complete_benchmark_and_cache_identity(tmp_path: Path)
     data[0].loglike[0][1] = 99.0
     assert dl.load(tmp_path)[0].loglike[0][1] == -1.0
     path = folder / f"{dl.BENCHMARK[0]}_sed.fits"
-    with fits.open(path, mode="update") as source:
+    next_tick(path)
+    with fits.open(path, mode="update", memmap=False) as source:   # tmpfs does not stamp writes through a map
         source["SED"].data["ref_dnde"] *= 2
     assert dl.load(tmp_path)[0].flux_per_gev[0][1] == pytest.approx(2e-9)
-    with fits.open(path, mode="update") as source:
+    next_tick(path)
+    with fits.open(path, mode="update", memmap=False) as source:   # tmpfs does not stamp writes through a map
         source["SED"].header["TUNIT1"] = "GeV"
     with pytest.raises(spectra.SpectrumUnavailable, match="schema"):
         dl.load(tmp_path)
